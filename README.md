@@ -83,4 +83,4 @@ Usage warnings depend on provider data. Check your account settings before
 continuing if extra usage could incur charges.
 
 [Installation help](docs/INSTALLATION.md) · [Development setup](START_HERE.md) ·
-[Current limitations](docs/DEVELOPMENT_STATE.md)
+[Current limitations](docs/DEVELOPMENT_STATE.md) · [MIT License](LICENSE)

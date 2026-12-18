@@ -8,6 +8,8 @@ version = "0.1.0.dev0"
 description = "Provider-agnostic local coding session orchestrator"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = ["typer>=0.15,<1", "rich>=13.9,<15"]
 
 [project.scripts]

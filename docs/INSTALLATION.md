@@ -24,7 +24,7 @@ If PATH needs setup: `uv tool update-shell`, then open a fresh terminal. To avoi
 
 Later: a signed/verified Homebrew tap or formula after tests. `brew install continuum` is a future goal, not an available formula.
 
-Troubleshooting: missing binaries → follow official install docs; unknown quota → not a failure; incompatible version → update only after discovery; authentication failure → use official provider login separately. Keep the starter private until a license is chosen.
+Troubleshooting: missing binaries → follow official install docs; unknown quota → not a failure; incompatible version → update only after discovery; authentication failure → use official provider login separately.
 
 ## Verify installation in disposable projects
 

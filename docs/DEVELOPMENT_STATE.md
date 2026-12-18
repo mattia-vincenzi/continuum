@@ -3,7 +3,22 @@
 0.1.0.dev0 · macOS arm64 · M0 partially verified. First local handoff
 increment implemented. Read COMMANDS.md for the opt-in workflow.
 
-## Latest handoff · 2026-12-18 · initial Git snapshot
+## Latest handoff · 2026-12-18 · MIT license
+
+- Selected MIT for Continuum, with a 2026 Mattia Vincenzi copyright notice.
+  Added LICENSE and Python package license metadata, replaced the pending
+  license notice, and linked the license from README.md. The logo and
+  other repository assets were created for Continuum.
+- Reviewed runtime and development dependency license metadata at the
+  locked versions, including Windows-only Colorama (BSD-3-Clause). The
+  package uses separate dependency distributions with their own notices.
+- `uv lock --check --offline` passed. Built a wheel and source distribution
+  locally with cached Hatchling 1.33.0 and verified both include LICENSE.
+  The wheel declares `License-Expression: MIT` and `License-File: LICENSE`.
+  `git diff --check` passed.
+- Next task remains the native hook readiness check described below.
+
+## Earlier handoff · 2026-12-18 · initial Git snapshot
 
 - Prepared the initial local snapshot on `main`. Runtime state, the local
   virtual environment and caches are ignored. Two Markdown hard breaks in
