@@ -44,6 +44,39 @@ def test_spending():
     assert parse() == Usage()
 
 
+@pytest.mark.parametrize(
+    "status,message",
+    [
+        ("rate_limit_reached", "rate limit reached"),
+        ("workspace_owner_credits_depleted", "workspace credits depleted"),
+        ("workspace_member_credits_depleted", "workspace credits depleted"),
+        ("workspace_owner_usage_limit_reached", "workspace usage limit reached"),
+        ("workspace_member_usage_limit_reached", "workspace usage limit reached"),
+    ],
+)
+def test_watch_pauses_on_recognized_provider_limit(monkeypatch, status, message):
+    observed = parse_usage(
+        {
+            "ordinaryUsageAllowed": True,
+            "rateLimits": {"primary": {"usedPercent": 0}, "rateLimitReachedType": status},
+        }
+    )
+    probe = AsyncMock(return_value=observed)
+    monkeypatch.setattr(cli, "probe", probe)
+    monkeypatch.setattr(cli.time, "sleep", lambda _: pytest.fail("Should pause"))
+    result = CliRunner().invoke(cli.app, ["usage", "--watch"])
+    assert result.exit_code == 0
+    assert f"PAUSE · provider reports {message}" in result.stdout
+    assert "Monitoring paused" in result.stdout
+    probe.assert_awaited_once()
+
+
+@pytest.mark.parametrize("value", ["private description", {"type": "rate_limit_reached"}, True])
+def test_unrecognized_limit_metadata_is_not_reported(value):
+    parsed = parse_usage({"rateLimits": {"rateLimitReachedType": value}})
+    assert parsed == Usage()
+
+
 def test_claude_status_command(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()

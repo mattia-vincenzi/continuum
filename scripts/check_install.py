@@ -1,23 +1,128 @@
-"""Temporary macOS installation smoke test, isolated from the user's tool directory."""
+"""Test an isolated tool installation and local handoffs with simulated native hooks."""
 
+import argparse
+import json
 import os
+import re
+import shlex
 import subprocess
 import tempfile
 from pathlib import Path
 
 
+def check_handoffs(binary: Path, repo: Path) -> None:
+    env = dict(os.environ, NO_COLOR="1", COLUMNS="120")
+
+    def run(*args: str, ok: bool = True) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
+            [binary, *args], cwd=repo, env=env, capture_output=True, timeout=10, check=ok
+        )
+
+    def exported(provider: str, revision: int) -> str:
+        body = run("prepare", provider, "--share").stdout.removesuffix(b"\n")
+        result = run("export", provider, str(revision), "--stdout")
+        assert result.stdout == body
+        assert b"may consume credits" in result.stderr
+        return body.decode()
+
+    def turn(provider: str, session: str, prompt: str, reply: str) -> None:
+        file = {"codex": ".codex/hooks.json", "claude": ".claude/settings.local.json"}[provider]
+        hooks = json.loads((repo / file).read_bytes())["hooks"]
+        event = {
+            "cwd": str(repo),
+            "session_id": session,
+            "turn_id" if provider == "codex" else "prompt_id": "simulated-turn",
+        }
+        if provider == "codex":
+            event["model"] = "simulated-observed-codex"
+        for name, field, content in (
+            ("UserPromptSubmit", "prompt", prompt),
+            ("Stop", "last_assistant_message", reply),
+        ):
+            command = shlex.split(hooks[name][0]["hooks"][0]["command"])
+            result = subprocess.run(
+                command,
+                cwd=repo,
+                input=json.dumps({**event, "hook_event_name": name, field: content}).encode(),
+                capture_output=True,
+                timeout=10,
+                check=True,
+            )
+            assert json.loads(result.stdout) == {}
+
+    for provider in ("codex", "claude"):
+        run("hooks", provider, "--install")
+        run("hooks", provider, "--check")
+        run("model", provider, f"simulated-{provider}-preference")
+
+    session = re.search(rb"\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b", run("status").stdout)
+    assert session is not None
+    initial = exported("codex", 1)
+    assert "requested model simulated-codex-preference" in initial
+    first = repo / "first-fixture.txt"
+    first.write_text("first draft", encoding="utf-8")
+    turn("codex", "simulated-codex-first", initial, "First fixture drafted.")
+    run("checkpoint", "First fixture drafted. The second fixture is pending.")
+    run("next", "Finish the second fixture and check both.")
+
+    outgoing = exported("claude", 2)
+    assert "requested model simulated-claude-preference" in outgoing
+    assert "first-fixture.txt" in outgoing and "Task for alpha" in outgoing
+    assert "First fixture drafted." in outgoing and "Finish the second fixture" in outgoing
+    second = repo / "second-fixture.txt"
+    second.write_text("second draft", encoding="utf-8")
+    without_title = outgoing.partition("\n")[2]
+    wrapped = f'\n\n<pasted_content id="d635">\n{without_title}\n</pasted_content id="d635">\n'
+    turn("claude", "simulated-claude-first", wrapped, "Second fixture drafted.")
+
+    run("model", "codex", "simulated-codex-review")
+    run("checkpoint", "Both fixtures drafted. Verification is pending.")
+    run("next", "Verify both fixture contents without changing them.")
+    back = exported("codex", 3)
+    assert "Conversation updates since codex revision 1" in back
+    for evidence in (
+        "requested model simulated-codex-review",
+        "Both fixtures drafted. Verification is pending.",
+        "Verify both fixture contents without changing them.",
+        "Second fixture drafted.",
+        first.name,
+        second.name,
+    ):
+        assert evidence in back
+    stale = run("export", "claude", "2", "--stdout", ok=False)
+    assert stale.returncode == 1 and not stale.stdout
+    turn("codex", "simulated-codex-return", back, "Both fixtures checked.")
+
+    returning = exported("claude", 4)
+    assert "Conversation updates since claude revision 2" in returning
+    assert "Both fixtures checked." in returning and "simulated-claude-preference" in returning
+    turn("claude", "simulated-claude-return", returning, "Review complete.")
+    capture = json.loads(run("capture", "--json").stdout)
+    assert [(row["provider"], row["paired_revision"]) for row in capture] == [
+        ("codex", 3),
+        ("claude", 4),
+    ]
+    assert session[0] in run("status").stdout
+    assert first.read_text() == "first draft" and second.read_text() == "second draft"
+    assert not (repo / ".continuum" / "HANDOFF.md").exists()
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--python", default=">=3.12", help="Python request passed to uv.")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="continuum-install-") as directory:
         root = Path(directory).resolve()
         binary = root / "bin" / "continuum"
         env = dict(
             os.environ,
             UV_CACHE_DIR=str(root / "cache"),
+            UV_PYTHON_INSTALL_DIR=str(root / "python"),
             UV_TOOL_DIR=str(root / "tools"),
             UV_TOOL_BIN_DIR=str(binary.parent),
         )
         subprocess.run(
-            ["uv", "tool", "install", "--no-config", "--python", ">=3.12", "."],
+            ["uv", "tool", "install", "--no-config", "--python", args.python, "."],
             cwd=Path(__file__).resolve().parents[1],
             env=env,
             check=True,
@@ -34,6 +139,7 @@ def main() -> None:
             assert (repo / ".continuum/state.db").is_file()
             assert not (nested / ".continuum").exists()
             subprocess.run([binary, "task", f"Task for {name}"], cwd=nested, check=True)
+        check_handoffs(binary, root / "alpha")
         for name, other in (("alpha", "beta"), ("beta", "alpha")):
             repo = root / name
             body = subprocess.check_output([binary, "handoff"], cwd=repo, text=True)
@@ -41,6 +147,7 @@ def main() -> None:
             for file in ("AGENTS.md", "CLAUDE.md"):
                 assert (repo / file).read_text() == name
         print("Isolated installation and two independent Git projects verified.")
+        print("Simulated native hooks, verified prompt exports and round-trip handoffs passed.")
 
 
 if __name__ == "__main__":

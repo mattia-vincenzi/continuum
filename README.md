@@ -63,12 +63,18 @@ If hooks captured a previous Codex handoff and its reply, the preview
 focuses on messages recorded since that snapshot. Keep important decisions
 in the checkpoint because conversation excerpts are limited.
 
+On macOS, `continuum export claude 1 --clipboard` verifies and copies the
+reviewed revision for pasting. Use the revision number from your own
+handoff. This replaces the clipboard, where other apps may read the text.
+Use `continuum export claude 1 --stdout` to print the exact verified prompt.
+
 ## Keep track
 
 | Command | What it does |
 | --- | --- |
 | `continuum` | Open the offline project menu |
 | `continuum status` | Show the current task and next step |
+| `continuum hooks codex --check` | Check the local hook commands, also available for Claude |
 | `continuum capture` | Check which handoffs have a recorded prompt and reply |
 | `continuum verify claude 1` | Check revision 1 against local history and Git before pasting |
 | `continuum recover codex --share` | Prepare a fresh session after expiry |

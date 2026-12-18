@@ -13,11 +13,11 @@ def packet(method, **params):
     return json.dumps(dict(method=method, params={"threadId": "native", **params})).encode()
 
 
-def message(phase="final_answer", turn="turn"):
+def message(phase="final_answer", turn="turn", *, item_id="a", text="done token=secret"):
     return packet(
         "item/completed",
         turnId=turn,
-        item=dict(type="agentMessage", id="a", phase=phase, text="done token=secret"),
+        item=dict(type="agentMessage", id=item_id, phase=phase, text=text),
     )
 
 
@@ -53,6 +53,22 @@ def test_codex_hook_and_stream_share_ids(state, hooks_first):
     assert state.snapshot()["task_status"] == "pending"
 
 
+@pytest.mark.parametrize("later_phase", ["commentary", None, "future_phase"])
+def test_explicit_final_answer_survives_later_items(state, later_phase):
+    consume(
+        state,
+        [message(), message(later_phase, item_id="b", text="Later update"), finish()],
+    )
+    _, _, kind, payload = state.history()[0]
+    assert kind == "assistant"
+    assert json.loads(payload)["text"] == "done [redacted]"
+
+
+def test_unphased_answer_survives_later_commentary(state):
+    consume(state, [message(None), message("commentary", item_id="b"), finish()])
+    assert state.history()[0][2] == "assistant"
+
+
 @pytest.mark.parametrize(
     "lines",
     [
@@ -60,6 +76,7 @@ def test_codex_hook_and_stream_share_ids(state, hooks_first):
         [message(), finish("failed")],
         [message("commentary"), finish()],
         [message("partial_answer"), finish()],
+        [message(None), message(item_id="b", text=" "), finish()],
         [message(turn="other"), finish()],
         [message(), b'{"id":7}'],
         [message(), b'{"'],

@@ -3,7 +3,602 @@
 0.1.0.dev0 · macOS arm64 · M0 partially verified. First local handoff
 increment implemented. Read COMMANDS.md for the opt-in workflow.
 
-## Latest handoff · 2026-12-18 · MIT license
+## Latest handoff · 2026-12-18 · supervised interruption and crash recovery
+
+- Updated `supervisor.py` to keep the owned leader unreaped across
+  SIGTERM, a 250 ms grace period and SIGKILL. A descendant that ignores
+  SIGTERM can outlive a leader that exits first. A denied final signal
+  on macOS still requires a successful post-reap absence check before
+  releasing the worktree.
+- Added a local subprocess regression that interrupts a supervised
+  fixture after its descendant confirms it ignores SIGTERM. The group
+  disappears and the task remains uncertain. Extended the crash fixture
+  to write a partial edit before the wrapper exits. Recovery preserves
+  the file and exposes its path in the handoff after explicit review.
+- Updated ARCHITECTURE, MVP and ROADMAP. `.venv/bin/pytest -xq` passed
+  (249 tests) and the focused supervisor and transport suite passed
+  (77 tests). Ruff check and format, mypy, offline doctor and
+  `git diff --check` passed. These checks used local fixtures and the
+  editable CLI on macOS arm64. No native model turn was sent.
+- Native cancellation, crash and expiry remain unverified. Next local
+  recovery check is to preserve useful evidence in the outgoing handoff
+  when the supervised input was staged before a crash and no native hook
+  recorded it. Managed dispatch remains gated by ADR-001.
+
+## Earlier handoff · 2026-12-18 · native wait completed
+
+- In the disposable interruption trial, Codex revision 1 was captured at
+  event 3. The first inspection saw `sleep` still running, a missing
+  reply and task status `uncertain`. The journal subsequently captured
+  `WAIT_FINISHED` at event 4, pairing the revision. The wait process was
+  absent at the later inspection. This run observed a delayed reply and
+  did not establish cancellation.
+- Both the staged and working fixture hashes matched the baseline.
+  Recovery checks after event 4 saved two unused local Claude drafts.
+  The final checkpoint and next step record the completion and make the
+  drafts stale. No Claude turn was sent.
+- The native preview exposed a gap for exact handoff pastes. Updated
+  `store.py` to retain the revision marker with the missing-reply label
+  until the recorded response arrives. Completed handoff pastes still
+  omit the marker unless the prompt carried extra text. Expanded CLI
+  recovery coverage in both directions for exact pastes and ordinary
+  prompts. Updated COMMANDS and MVP. `.venv/bin/pytest -q` passed (248
+  tests), along with Ruff check and format, mypy and `git diff --check`.
+- Next, use a fresh, consented native trial to observe cancellation
+  while the wait is running and confirm the missing-reply state after
+  the process is gone. Check crash and expiry separately. Managed
+  launch and automatic fallback remain gated by ADR-001.
+
+## Earlier handoff · 2026-12-18 · interruption evidence
+
+- Handoff excerpts now label a prompt as `prompt (no recorded reply)`
+  when its native provider, session and turn have no matching assistant
+  event. This label survives reviewed recovery. A newly captured reply
+  invalidates the previously prepared revision through the watermark.
+  The label reports local evidence only. No schema or provider launch
+  changes.
+- Added bidirectional CLI regression coverage in `tests/test_recovery.py`
+  with simulated hooks. Both directions verified the review requirement,
+  the retained checkpoint and dirty file, and rejection of an old export
+  after a late reply. `.venv/bin/pytest -q` passed (246 tests), including
+  71 focused recovery and bridge tests. Ruff check and format, mypy
+  and `git diff --check` passed. Updated ARCHITECTURE, COMMANDS and MVP.
+- Prepared a disposable interruption trial in
+  `/private/var/folders/sx/l59cnnqs6rs9lc93f98886lc0000gn/T/continuum-interrupt-trial-4grzftjt`.
+  The staged and working `fixture.txt` share SHA-256
+  `74ca6f8906cd68d10233fdd04c46ad9b006e4e528f437a597087644000cdb14e`.
+  Both offline hook checks and exact Codex revision 1 verification and
+  export passed. Continuum sent no provider request.
+- Next, review native Codex project and hook trust and submit revision 1
+  with consent. It requests one local wait. Cancel while the wait is
+  running, exit Codex and compare the fixture, index and journal against
+  the baseline. Record the observed prompt and reply or capture gap
+  before attempting recovery. Native interruption, crash and expiry
+  remain open.
+
+## Earlier handoff · 2026-12-18 · native coding roundtrip passed
+
+- Codex revision 3 paired at watermark 11. Prompt and reply are at
+  events 12 and 13, with model `gpt-6.1-terra`, changed from
+  `gpt-6.2-sol` in revision 1. The logical session remained
+  `95facad9-d282-4500-87c4-6126b2f17c94`. Reasoning effort was
+  selected in Codex and is not reported by the recorded hooks.
+- `capture --json`, `status`, `git diff`, `git ls-files --stage`
+  and SHA-256 confirmed both paired revisions, the model change, the
+  expected unstaged additions and the unchanged stage entries and
+  working files after the return. Saved the final checkpoint and
+  next step at events 14 and 15. No further turn is needed for this
+  trial.
+- Marked manual bidirectional switching and model change complete
+  in ROADMAP and recorded A06, A07 and A14 in MVP. Updated the
+  provider verification summary. `git diff --check` passed in the
+  source and trial repositories. No source code changed and Continuum
+  sent no provider request.
+- Next release blocker is native interruption and recovery. Plan
+  a supervised observation of a manually interrupted turn in a
+  disposable project, then check the recorded prompt and repository
+  before attempting recovery. Managed launch and automatic fallback
+  still require the spending, approval and lifecycle evidence in
+  ADR-001.
+
+## Earlier handoff · 2026-12-18 · Codex coding return prepared
+
+- Mattia selected `gpt-6.1-terra` with `medium` reasoning. Saved
+  `gpt-6.1-terra` as the local Codex model preference at event 11.
+  Reasoning effort is selected in the native UI and is not a Continuum
+  preference.
+- Prepared Codex revision 3 at watermark 11. `verify codex 3` and
+  `export codex 3 --stdout` passed. The verified prompt includes the
+  requested model, both dirty paths and Claude's reply since Codex
+  revision 1. `git diff --check` passed in the source repository.
+  Continuum sent no provider request.
+- Next, submit the verified prompt in native Codex with the selected
+  model. Confirm the paired revision, observed model and unchanged
+  worktree and index before recording acceptance.
+
+## Earlier handoff · 2026-12-18 · native Claude edit verified
+
+- In the disposable coding trial, Claude revision 2 paired at watermark
+  6 with prompt and reply at events 7 and 8. The logical session remains
+  `95facad9-d282-4500-87c4-6126b2f17c94`. Claude's observed model is
+  unknown.
+- `git diff` and SHA-256 verified that Claude added only `red` to
+  `colors.txt` and left the completed `fruit.txt` unchanged.
+  `git ls-files --stage` confirmed both baseline entries are unchanged.
+  No native CLI was listed in the worktree at the time of inspection.
+- Saved the verified checkpoint and next step at events 9 and 10.
+  `hooks codex --check` passed. The Codex preview for revision 3 includes
+  Claude's reply in the conversation updates since Codex revision 1,
+  alongside the checkpoint and both dirty paths. The preview has not
+  been saved as a revision.
+- Updated A06–A07 in MVP.md and ran `git diff --check`. The next step
+  requires an available Codex model other than the previously observed
+  `gpt-6.2-sol`. Save that preference before preparing and exporting
+  the reviewed return prompt. Check the returned pair, observed model,
+  working tree and index after the native turn. Continuum sent no
+  provider request.
+
+## Earlier handoff · 2026-12-18 · native Codex edit verified
+
+- In the disposable coding trial, Codex revision 1 paired at watermark
+  2 with prompt and reply at events 3 and 4. The captured Codex model
+  was `gpt-6.2-sol`. The logical session is
+  `95facad9-d282-4500-87c4-6126b2f17c94`.
+- `git diff` confirmed the only unstaged edit was the appended `cherry`
+  line in `fruit.txt`. The SHA-256 of `colors.txt` matched the baseline.
+  `git ls-files --stage` and the staged contents confirmed both index
+  baselines were unchanged. No native CLI was listed in the worktree
+  when preparing the pass to Claude.
+- Saved the verified checkpoint and next step at events 5 and 6.
+  `hooks claude --check`, `verify claude 2` and
+  `export claude 2 --stdout` passed. The revision includes the Codex
+  reply, the first edit and the remaining task. `git diff --check`
+  passed in the source repository. Continuum sent no provider request.
+- Next, submit Claude revision 2 in the native UI with consent. Verify
+  the paired response, the appended `red` line in `colors.txt`, the
+  unchanged `fruit.txt` and both index entries. Then prepare the Codex
+  return and test a different available native model.
+
+## Earlier handoff · 2026-12-18 · coding trial staged
+
+- Extended `scripts/check_install.py` to change the Codex model preference
+  for its simulated return, record a new checkpoint and next step, and
+  require all three in the incremental handoff. The local subprocess
+  smoke ran `check_handoffs` against the editable CLI with simulated
+  hook payloads and passed. It kept the same logical ID and preserved both
+  fixture files.
+- On macOS arm64, `.venv/bin/pytest -q` passed (244 tests).
+  `.venv/bin/ruff check .`, `.venv/bin/ruff format --check src tests scripts`,
+  `.venv/bin/mypy src scripts/check_install.py`, offline doctor and
+  `git diff --check` passed.
+- Prepared a disposable coding trial at
+  `/private/var/folders/sx/l59cnnqs6rs9lc93f98886lc0000gn/T/continuum-coding-trial-5ch8oumy`.
+  The index contains the two fixture baselines, `fruit.txt` and `colors.txt`,
+  with no commits or unstaged edits. Both `hooks --check` commands passed
+  with the editable CLI. `verify codex 1` and exact stdout export passed.
+  Model preferences are at their defaults. No native turn was sent.
+- Added the coding trial sequence to MVP.md. Next, review native Codex
+  project and hook trust and submit revision 1 in the interactive CLI
+  after checking credits. Verify only `fruit.txt` gained `cherry`, confirm
+  the pair, then checkpoint and hand off to Claude for `colors.txt`.
+  Native coding, an actual model change and managed spending policy
+  remain open.
+
+## Earlier handoff · 2026-12-18 · native incremental returns verified
+
+- The disposable native text trial completed in both directions. Codex
+  revision 9 paired at watermark 27 using updates since revision 5.
+  Claude revision 10 paired at watermark 31 using updates since revision
+  8. Its recorded response was
+  `CONTINUUM_CLAUDE_PAIRED CODEX_RETURN_PAIRED CLAUDE_RETURN_PAIRED`.
+- `capture --json` confirmed both latest pairs. The Codex preview
+  included the latest Claude reply in updates since revision 9. Both
+  original SHA-256 hashes still match. No revision 11 was saved, and
+  Continuum issued no provider request for this verification.
+- Marked native incremental returns complete in ROADMAP and updated
+  MVP acceptance evidence. `git diff --check` passed. This was a
+  text-only trial with the default model preferences. Next native
+  acceptance check is an authorized coding handoff using two harmless
+  files and a model change observed in the native UI. Managed dispatch
+  and quota-triggered switching remain gated by ADR-001.
+
+## Earlier handoff · 2026-12-18 · native Codex incremental return paired
+
+- The disposable trial paired Codex revision 9 at watermark 27. The
+  recorded reply was `CONTINUUM_CLAUDE_PAIRED CODEX_RETURN_PAIRED`. Both
+  fixture SHA-256 hashes still match. No native CLI was listed in the
+  worktree at the time of the local check.
+- Saved the checkpoint and next step and prepared Claude revision 10
+  at event 31. `verify claude 10` and `hooks claude --check` passed. The
+  verified prompt includes the Codex reply in conversation updates
+  since paired Claude revision 8 at watermark 23.
+- Next, submit revision 10 in native Claude with consent and expect
+  `CONTINUUM_CLAUDE_PAIRED CODEX_RETURN_PAIRED CLAUDE_RETURN_PAIRED`.
+  After exit, verify the revision 10 pair and both fixture hashes.
+  Continuum issued no provider request in this increment.
+
+## Earlier handoff · 2026-12-18 · native Claude revision paired
+
+- In the disposable trial at `/private/tmp/continuum-native-trial-0nod5uz0`,
+  Mattia submitted Claude revision 8 in the native UI. `capture --json`
+  confirmed it paired at watermark 23. The Codex preview included
+  `CONTINUUM_CLAUDE_PAIRED` as a Claude assistant reply in updates since
+  Codex revision 5 at watermark 15. Both fixture SHA-256 hashes still match.
+- With no native agent listed in the trial working directory, saved a
+  checkpoint and a specific text-only next step. Prepared Codex revision 9
+  at event 27 with conversation updates enabled. `verify codex 9` and
+  `hooks codex --check` passed. No provider request was made by Continuum.
+- Next, submit the verified revision in a fresh native Codex session.
+  Expect `CONTINUUM_CLAUDE_PAIRED CODEX_RETURN_PAIRED`. After exit, check
+  pairing for revision 9 and both file hashes, then prepare the
+  incremental return to Claude against its revision 8 baseline.
+
+## Earlier handoff · 2026-12-18 · reply and model evidence
+
+- `codex_events.py` retains an explicit final answer when later commentary
+  or unphased items arrive. Older unphased items remain eligible when there
+  is no explicit answer. A successful completion on the exact thread and
+  turn is still required. `test_codex_events.py` exercises both paths,
+  redaction, and rejection of an empty explicit answer.
+- `store.py` preserves an observed model in status when the other event
+  from the same provider, session and turn lacks a model. Original model
+  fields and stored preferences stay intact. `test_bridge.py` covers both
+  event orders and checks that a different turn reports an unknown model.
+  Updated ARCHITECTURE, COMMANDS, PROVIDER_DISCOVERY and ROADMAP. No schema
+  change or new provider dispatch path.
+- On macOS arm64, `.venv/bin/pytest -q` passed (244 tests), along with
+  `.venv/bin/ruff check .`, `.venv/bin/ruff format --check src tests scripts`,
+  `.venv/bin/mypy src scripts/check_install.py` and `git diff --check`.
+  The offline sync attempt hit a cache permission error. The cache-free
+  offline check reported that uv would reinstall the editable project.
+  Tests and doctor used the existing editable environment. The installed
+  user-level wheel was left alone.
+- Read-only `verify claude 8` and `capture claude` in
+  `/private/tmp/continuum-native-trial-0nod5uz0` confirmed the revision is
+  fresh and has no captured prompt. The SHA-256 hashes of both fixture
+  files still match. No model turn was submitted. Next live check is to
+  pair Claude revision 8 in the native UI with consent, then prepare a
+  Codex return using the captured reply. Managed launch and automatic
+  fallback still require the evidence in ADR-001. Linux remains the final
+  post-MVP milestone.
+
+## Earlier handoff · 2026-12-18 · journal capture, quota diagnostics and user install
+
+- `store.py` now waits up to two seconds for the journal advisory lock
+  during event capture. Management lock acquisition remains nonblocking.
+  Reopening a v3 journal skips schema and seed writes. Older supported
+  databases still upgrade when a hook runs. `cli.py` reports a busy hook
+  without acknowledging capture or printing its payload. Bridge tests
+  covered real advisory contention, eventual commit, duplicate delivery,
+  timeout and hook-triggered migration.
+- `codex_probe.py`, `usage.py` and `cli.py` now display allowlisted
+  `rateLimitReachedType` reasons and pause the optional monitor when one
+  of these reasons is present. The five enum values were checked against
+  the local Codex 0.178.0 schema and the official App Server guide. Added
+  fixtures for recognized and malformed or unfamiliar values. There is
+  no new routing or dispatch path.
+- Installed the user-level `continuum` command with
+  `uv --no-cache --no-config tool install --python '>=3.12' .` after
+  confirming the binary and tool directory were unused. Verified it on
+  PATH from a disposable Git worktree and ran the simulated handoff
+  roundtrip against that exact executable. No shell configuration or
+  existing provider hook files were modified.
+- Added `--python` to `scripts/check_install.py` and isolated downloaded
+  interpreters with the rest of the smoke test. The complete isolated
+  install and simulated roundtrip passed with Python 3.12.13. The full
+  Python 3.14.5 suite passed (237 tests). Ruff check, Ruff format check,
+  mypy on source and the smoke script, and `git diff --check` passed.
+- In the disposable native trial, `doctor --auth --codex-hooks --codex-usage`
+  confirmed both native logins, both Codex hooks trusted and enabled,
+  and an included-use snapshot without reported credits. This ran only
+  metadata requests, without a model prompt or an approval change.
+  Updated ARCHITECTURE, COMMANDS, INSTALLATION, MVP, PROVIDER_DISCOVERY
+  and ROADMAP. M1 and the user-level installation are complete.
+- Eleven macOS MVP roadmap items remain. The next live check is pairing verified
+  Claude revision 8 in a native session and confirming the incremental
+  return to Codex. Managed adapters and fallback remain gated by a
+  verified spending guard, native approval and shutdown evidence, and a
+  naturally observed quota signal. The read-only probe and fixture tests
+  do not satisfy those gates.
+- Added preparation of a Linux release as the final post-MVP roadmap
+  milestone. Linux implementation and verification are pending.
+
+## Earlier handoff · 2026-12-18 · installed roundtrip smoke test
+
+- Extended `scripts/check_install.py` to install a fresh wheel through uv
+  into a temporary directory, then exercise the installed CLI in two
+  independent Git repositories. The original source checkout is not on
+  the installed Python import path. The repositories keep their original
+  AGENTS.md and CLAUDE.md fixtures.
+- In the alpha repository, executed the generated hook commands with
+  simulated Codex and Claude events through Codex → Claude → Codex →
+  Claude. Verified two unchanged uncommitted fixture files after the
+  returns, one logical session ID, distinct model preferences, exact
+  stdout export, stale export rejection and paired revisions 3 and 4.
+  The simulated Claude prompt used the hexadecimal wrapper and omitted
+  display title observed in the native trial.
+- `.venv/bin/python scripts/check_install.py` passed on macOS arm64 with
+  Python 3.14.5 and uv 0.11.14 (fresh install selected Typer 0.29.4 and
+  Rich 14.3.4). The sandboxed attempt could not resolve PyPI. The authorized
+  network run downloaded public dependencies into the temporary cache.
+  No global tool installation or provider request took place. Full suite
+  passed (227 tests). Ruff check, Ruff format check, mypy on source and
+  the smoke script, and `git diff --check` passed.
+- Updated INSTALLATION, MVP and ROADMAP. The simulated and prior native
+  text roundtrip work is recorded as complete. Native coding acceptance
+  and incremental returns are still open.
+- Rechecked both configured project hooks and both fixture hashes in
+  `/private/tmp/continuum-native-trial-0nod5uz0`. Claude revision 8 still
+  verifies locally and has no captured prompt. Next live check is pairing
+  this revision and verifying the incremental return to Codex. The smoke
+  test supplies no additional evidence of native billing, approvals or
+  managed launch.
+
+## Earlier handoff · 2026-12-18 · verified prompt export and recovery
+
+- Added `continuum export PROVIDER REVISION --stdout` in `cli.py`. It
+  verifies the same saved revision as clipboard and Markdown export, then
+  writes its exact UTF-8 bytes. Diagnostics and the credit warning go to
+  stderr. Stale revision checks in `store.py` now distinguish a different
+  latest revision, newer journal events, changed Git metadata and unknown
+  Git state without exposing the handoff contents.
+- New Claude prompts that start with a Continuum handoff inside an invalid
+  paste wrapper record an omission marker. Handoff excerpts skip that
+  marker and still include eligible replies. Existing journal rows were
+  preserved. Updated `test_bridge.py` and `test_recovery.py` for these paths.
+- The first full run reproduced a denied macOS process-group probe after a
+  simulated supervisor crash. `supervisor.py` now treats probe permission
+  denial as possible group presence, preserving uncertainty and blocking
+  reviewed recovery until absence is established. Added a regression to
+  `test_supervisor.py`.
+- `.venv/bin/pytest -q` passed (227 tests). The targeted crash and group
+  recovery rerun passed (3 tests). Ruff check, Ruff format check, mypy and
+  `git diff --check` passed. Updated README, ARCHITECTURE, COMMANDS,
+  PROVIDER_DISCOVERY, ROADMAP and SECURITY.
+- In `/private/tmp/continuum-native-trial-0nod5uz0`, confirmed neither
+  provider was open, both Claude hooks were configured, Codex remained
+  paired at revision 5 and both fixture hashes matched. Saved a checkpoint
+  and prepared Claude revision 8 at event 23 with `--no-history`.
+  `verify claude 8` passed and `export claude 8 --stdout` produced all 853
+  stored UTF-8 bytes in a real local subprocess. No provider request was made.
+- Next native check: after the user is available, retrieve and review
+  revision 8 from the trial worktree, submit in Claude and expect
+  `CONTINUUM_CLAUDE_PAIRED`. Confirm `capture claude` pairs revision 8,
+  then prepare a Codex return with conversation updates since revision 5.
+  Binding spending policy and native approvals still gate managed launch.
+
+## Earlier handoff · 2026-12-18 · Claude paste ID recognition fixed
+
+- Claude Code 2.1.352 recorded the prompt and the expected
+  `CONTINUUM_HANDOFF_LINKED CONTINUUM_CLAUDE_LINKED` reply on the same
+  native turn (events 20 and 21). The Codex preview included that reply in
+  conversation updates since paired revision 5 at event 15. Both fixture
+  SHA-256 hashes matched and neither native CLI was listed in the worktree.
+- Revision 7 was captured with a Claude paste wrapper ID of `d635`. The
+  previous matcher accepted only digits. Updated `store.py` and added
+  `test_bridge.py` coverage for hexadecimal IDs. The wrapper still requires
+  identical opening and closing IDs and an exact prepared body for the
+  destination. Updated ARCHITECTURE, COMMANDS and MVP evidence.
+- `.venv/bin/pytest -q` passed (223 tests). The final paste-specific rerun
+  passed (10 tests). Ruff check, Ruff format check, mypy and
+  `git diff --check` passed.
+- A read-only check passed the saved event 20 text to the updated matcher
+  and confirmed revision 7 at event 19. The live journal reports no link
+  for that turn because it was recorded before the fix. Next, establish a
+  Claude baseline with a fresh verified revision in a user-approved short
+  turn, then confirm that a native Codex return captures the incremental
+  handoff. No provider requests were issued by Continuum for this check.
+
+## Earlier handoff · 2026-12-18 · Claude pairing trial prepared
+
+- Confirmed Codex had exited the disposable worktree, both Claude hook
+  commands passed `hooks claude --check`, and both fixture hashes matched.
+- Saved the paired Codex response in a checkpoint. Replaced Claude revision
+  6 with revision 7 at local event 19 using `--no-history` to keep the tested
+  prompt short and avoid including previous handoff excerpts.
+  `verify claude 7` passed against local history and Git metadata.
+- Next, Mattia submits the verified revision in Claude. Expect
+  `CONTINUUM_HANDOFF_LINKED CONTINUUM_CLAUDE_LINKED`. Check pairing with
+  `capture claude`, compare the fixture hashes and preview the incremental
+  return to Codex. Preparation issued no provider requests.
+
+## Earlier handoff · 2026-12-18 · native Codex revision linked
+
+- Mattia submitted the complete revision 5 in Codex CLI. `capture codex
+  --json` reports `paired`, with revision 5 and local event 15 as the
+  baseline. The older unmatched prompt remains visible in capture diagnostics.
+- `handoff codex` previewed revision 6 at local event 17 and included
+  `CONTINUUM_HANDOFF_LINKED` under conversation updates since revision 5.
+  Both disposable fixture files retained their original SHA-256 hashes.
+- The live Codex hook capture and local incremental preview are verified.
+  Next native trial: link a fresh Claude revision after Codex exits, then
+  verify the destination-specific updates in a later native return. This
+  verification issued no provider requests.
+
+## Earlier handoff · 2026-12-18 · native Codex return captured
+
+- The local journal recorded both hooks for the return (events 13 and 14).
+  Codex CLI 0.178.0 answered
+  `CONTINUUM_CODEX_READY CONTINUUM_CLAUDE_READY CONTINUUM_CODEX_RESUMED` in
+  a different native session from its first turn. Both Codex turns reported
+  `gpt-6.2-sol`. Both saved model preferences are still `default`.
+- Both fixture hashes match their original values. A Claude preview includes
+  the recorded Codex reply. The process working-directory check showed no
+  Codex or Claude CLI after Mattia finished.
+- `capture --json` still reports no matching prompt for revision 4. Event
+  13 contains the redacted placeholder for a handoff-shaped input which
+  failed the exact comparison. The read-only matcher accepted both the
+  exported revision 4 bytes and those bytes without the display title.
+  The original unmatched content was omitted by the journal, so the exact
+  transformation remains unverified. No existing journal links were altered.
+- This confirms live text continuity through Codex → Claude → fresh Codex
+  using native hooks. The incremental watermark remains unverified. Next
+  native test: prepare a shorter revision with the prior reply in a checkpoint
+  and `--no-history`, paste directly from `export --clipboard`, and verify
+  the paired revision after an explicitly authorized short turn.
+
+## Earlier handoff · 2026-12-18 · native Codex return prepared
+
+- Mattia exited Claude. The process working-directory check showed no
+  Codex or Claude CLI in the trial repository, and both fixture hashes
+  still match their original values. Both Codex commands passed
+  `hooks codex --check`.
+- Saved the verified Claude reply as a checkpoint and a text-only return
+  instruction as the next step. `prepare codex --share` created revision 4
+  at local event 12. `verify codex 4` passed. `export codex 4` saved the
+  revision in `.continuum/HANDOFF.md` with the recorded Claude reply in
+  recent evidence. The target model preference is still `default`.
+- Next, submit the verified revision in a fresh Codex CLI session from
+  the trial repository. Expect
+  `CONTINUUM_CODEX_READY CONTINUUM_CLAUDE_READY CONTINUUM_CODEX_RESUMED`.
+  After exit, check `capture codex` for paired revision 4 and compare
+  both fixture hashes. This would establish Codex's first incremental
+  baseline. The revision was prepared locally and generated no model call.
+
+## Earlier handoff · 2026-12-18 · native Claude turn captured
+
+- Claude Code 2.1.352 returned `CONTINUUM_CODEX_READY CONTINUUM_CLAUDE_READY`.
+  The local journal has both native events (9 and 10) for the same turn.
+  The model remains unknown. Both fixture hashes match their pre-trial
+  values. A Codex preview includes Claude's recorded reply.
+- `capture --json` still reports no matching prompt for revisions 2 and 3.
+  Both recorded inputs start at their revision line, omitting the display
+  title. Claude also enclosed the input in a single paste wrapper.
+- Updated native capture in `store.py` with regression tests in
+  `test_bridge.py`. The destination and body from the revision line onward
+  still require an exact match. For Claude, accept a single full-prompt paste
+  wrapper with equal opening and closing IDs. Existing journal rows were
+  preserved. A read-only check with the updated matcher identified revisions
+  2 and 3 from their recorded prompt text. A new native turn is needed to
+  verify the updated journal linkage.
+- `.venv/bin/pytest -q` passed (221 tests). Ruff check, Ruff format check,
+  mypy and `git diff --check` passed.
+- Next, after Mattia exits Claude, recheck the native process and fixture
+  hashes, then prepare a Codex return using the captured Claude reply. The
+  first paired Codex revision will establish its incremental baseline.
+
+## Earlier handoff · 2026-12-18 · native Claude handoff prepared
+
+- Mattia exited Codex. The process working-directory check showed no
+  Codex or Claude CLI in the trial repository. Both fixture hashes match
+  their pre-trial values. Both Claude commands passed `hooks claude --check`.
+- Saved a checkpoint with the verified Codex reply and a text-only next
+  step for Claude. `prepare claude --share` created revision 3 with
+  `CONTINUUM_CODEX_READY` in its captured conversation. `verify claude 3`
+  passed, and the complete revision is in `.continuum/HANDOFF.md`.
+- Claude capture has no matching prompt yet. Next, open the fresh native
+  Claude UI from the same directory and submit the complete verified
+  revision. Expect `CONTINUUM_CODEX_READY CONTINUUM_CLAUDE_READY`, then
+  check the paired revision and fixture hashes. No native launch or prompt
+  from Continuum this turn. Incremental return to Codex still needs a
+  matched Codex revision for its baseline.
+
+## Earlier handoff · 2026-12-18 · native Codex turn captured
+
+- The native Codex UI returned `CONTINUUM_CODEX_READY`. The journal
+  captured both events for the same turn and reported model `gpt-6.2-sol`.
+  The captured prompt omitted the first line of revision 2, so the exact
+  match did not link the turn to the revision. No baseline for incremental
+  return to Codex was established.
+- Both fixture hashes are unchanged. `continuum handoff claude` previewed
+  the exact Codex reply. Codex was still open in the trial worktree, so no
+  new revision was saved and no Claude process or turn was started.
+- Next, after Codex exits, record a checkpoint and prepare the Claude
+  handoff from the existing evidence. Copy the complete verified revision
+  for submission in Claude. Recheck exact Codex pairing in a later test
+  before claiming a verified incremental return.
+
+## Earlier handoff · 2026-12-18 · native trial revision replaced
+
+- The first clipboard export was rejected because Codex had captured the
+  terminal `cd` command as a prompt after revision 1. Its reply was absent.
+  The Git checkpoint still matched and both fixture hashes were unchanged.
+- Checked process working directories with `lsof`; no Codex or Claude
+  process was listed in the disposable worktree. Recorded a reviewed
+  checkpoint and prepared Codex revision 2 with `--no-history`. Both
+  `verify codex 2` and the private Markdown export passed. The previous
+  unmatched prompt remains visible in capture diagnostics.
+- Next, copy revision 2 from the shell and paste only the prepared excerpt
+  and text-only instruction in a fresh Codex UI in the same directory.
+  Check capture for the matched revision and reply. No new model turns or
+  clipboard updates were initiated by Continuum during recovery.
+
+## Earlier handoff · 2026-12-18 · trusted Codex hooks confirmed
+
+- Mattia reviewed and approved both native hooks in
+  `/private/tmp/continuum-native-trial-0nod5uz0`. The authorized
+  metadata-only `continuum doctor --codex-hooks` confirmed both expected
+  commands are trusted and enabled on Codex 0.178.0. No account probe or
+  model turn was requested.
+- `continuum verify codex 1` passed. `continuum capture` showed no matching
+  Codex prompt and no Claude revision. The two disposable files are still
+  untracked. Marked the trust listing check in ROADMAP.md. `git diff --check`
+  passed.
+- Next, send the reviewed revision 1 in the native Codex UI as a text-only
+  turn for `CONTINUUM_CODEX_READY`, then check `continuum capture codex` for
+  the paired prompt and reply before preparing the Claude handoff. The
+  native user controls submission and may stop before spending quota.
+
+## Earlier handoff · 2026-12-18 · verified clipboard export
+
+- Added `continuum export PROVIDER REVISION --clipboard` in
+  src/continuum/{cli,store}.py. It uses the existing revision, event
+  watermark and Git verification to retrieve the exact stored UTF-8 body,
+  then passes it to macOS `/usr/bin/pbcopy` over stdin. The flag replaces the
+  system clipboard on explicit request and prints a review and credit warning.
+  The existing file export still writes the private Markdown projection.
+- Added tests in tests/test_recovery.py for both providers, UTF-8,
+  wrong targets, changed files, newer events and revisions, unavailable
+  clipboard, subprocess failure and timeouts. The tests simulate clipboard
+  I/O. Updated README.md and docs/{COMMANDS,MVP,ROADMAP,SECURITY}.md.
+- `.venv/bin/pytest -q` passed 213 tests in 43.08s. The recovery,
+  supervisor and usage tests passed 58 tests. Ruff lint and format, mypy
+  for `src` and `git diff --check` passed.
+- In the disposable native trial, both hook files passed the offline
+  check and Codex revision 1 passed verification. Exporting that revision
+  with Claude as target failed before touching the clipboard. No native
+  prompts, trust changes or writes to the actual clipboard in this increment.
+- Next, review project and hook trust in Codex and confirm enumeration
+  with `doctor --codex-hooks` in the staged worktree. Follow MVP.md for the
+  manual return trial after obtaining consent for the live prompts.
+
+### Native trial readiness recheck
+
+- Both `hooks PROVIDER --check` commands and `verify codex 1` passed again
+  in `/private/tmp/continuum-native-trial-0nod5uz0`. The capture report still
+  shows no matching prompt for Codex revision 1 and no Claude revision.
+- `doctor --codex-hooks` reported unknown in the sandbox. The approved
+  metadata-only retry reported that the project hooks were not listed by
+  Codex 0.178.0. Project and hook review in the native UI is still pending.
+  No model turn, account probe or trust change was made.
+
+## Earlier handoff · 2026-12-18 · offline hook check
+
+- Added `continuum hooks PROVIDER --check` in src/continuum/{adapters,cli}.py.
+  From a Git subfolder it locates the worktree root and checks both project
+  event definitions against the synchronous commands generated by the current
+  Continuum installation. It reports per-event status and exits 1 if either
+  command is missing, different or cannot be checked. `doctor --codex-hooks`
+  points to this check when native enumeration omits an existing hook file.
+- The file check limits input to 256 KiB and rejects symlinks, non-regular
+  files and settings that are not owner-controlled. It does not print file
+  contents, execute hooks, start native providers or create journal state.
+  Hook installation checks Git exclusions before creating the journal.
+- Added tests in tests/{test_bridge,test_cli}.py for both provider files,
+  stale commands, missing files, unsafe paths and no side effects on failed
+  install. Updated README.md and docs/{COMMANDS,MVP,ROADMAP}.md.
+- `.venv/bin/pytest -q` passed 203 tests in 38.70s. The final CLI and bridge
+  checks passed 30 tests in 4.48s. Ruff lint and format, mypy for `src` and
+  `git diff --check` passed. Python 3.14.5, uv 0.11.14, Codex 0.178.0 and
+  Claude Code 2.1.352 were present on macOS arm64.
+- Both local hook files in `/private/tmp/continuum-native-trial-0nod5uz0`
+  passed `hooks --check`; `verify codex 1` also passed. `capture` still reports
+  Codex revision 1 without a matching prompt. No model requests or trust
+  changes in this increment. Next, review project and hook trust in Codex
+  and rerun `doctor --codex-hooks` in that directory before any native
+  prompts. Follow the consent and capture steps in MVP.md.
+
+## Earlier handoff · 2026-12-18 · MIT license
 
 - Selected MIT for Continuum, with a 2026 Mattia Vincenzi copyright notice.
   Added LICENSE and Python package license metadata, replaced the pending

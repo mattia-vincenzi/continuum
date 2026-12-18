@@ -32,7 +32,8 @@ def consume_turn(
     if not prompt.strip():
         raise ValueError("Empty prompt.")
     state.record(Event("codex", thread, turn, "prompt", model, prompt))
-    answer = ""
+    final_answer: str | None = None
+    unphased_answer = ""
     for raw in lines:
         if len(raw) > 1024 * 1024:
             raise ValueError("Oversized notification.")
@@ -51,13 +52,17 @@ def consume_turn(
                 text = item.get("text")
                 if not isinstance(text, str):
                     raise ValueError("Missing assistant text.")
-                answer = text if item.get("phase") in (None, "final_answer") else ""
+                if item.get("phase") == "final_answer":
+                    final_answer = text
+                elif item.get("phase") is None:
+                    unphased_answer = text
         elif packet.get("method") == "turn/completed":
             result = params.get("turn")
             if not isinstance(result, dict) or result.get("id") != turn:
                 continue
             if result.get("status") != "completed" or result.get("error") is not None:
                 raise ValueError("Codex turn did not complete successfully.")
+            answer = final_answer if final_answer is not None else unphased_answer
             if not answer.strip():
                 raise ValueError("Missing final answer.")
             state.record(Event("codex", thread, turn, "assistant", model, answer))

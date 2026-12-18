@@ -29,26 +29,26 @@ Use a disposable local repository with innocuous tasks for live tests. Do not de
 ## Verification status · 2026-12-18
 
 Target environment is macOS arm64 with Python 3.14.5, Codex CLI 0.178.0
-and Claude Code 2.1.352. Native evidence comes from the earlier disposable
-text trial. See [Provider discovery](PROVIDER_DISCOVERY.md) for its scope
+and Claude Code 2.1.352. Native evidence comes from disposable text and coding trials.
+See [Provider discovery](PROVIDER_DISCOVERY.md) for its scope
 and [ADR 001](ADR-001.md) for the conditions required for managed launch.
 
 | Test | Evidence so far | Remaining verification |
 | --- | --- | --- |
-| A01 | Isolated uv tool install and launch outside the source tree | Global install on the target Mac |
+| A01 | User-level uv tool install on the target Mac. Verified command resolution on PATH and exercised the installed package in a disposable Git worktree | Covered on macOS arm64 |
 | A02 | Offline CLI subprocess with missing Git and Claude and a fake Codex binary that prints sensitive fixture strings | Covered locally |
 | A03 | Isolated install exercised two independent Git repositories and preserved their instruction files | Covered locally |
 | A04 | Simulated model confirmation and startup account policy checks. Native Codex used a read-only ephemeral thread | Binding spending policy and chosen model in managed live launch |
-| A05 | Simulated dirty worktree and interrupted runs with persisted prompts, changes and uncertain status | Native interrupted coding turn |
-| A06 | Native text handoff to Claude and simulated dirty-file handoff | Native coding handoff with retained worktree and next action |
-| A07 | Native text return to fresh Codex and simulated return with dirty files. Destination-specific updates covered by simulated captures | Native incremental return during coding |
-| A08 | Simulated one-shot fallback in both directions after source exit | Real classifier and managed fallback |
+| A05 | Native Codex revision 1 paired after editing only the first fixture. The second fixture and both index entries stayed intact. Simulated interrupted runs preserved prompts, changes and uncertain status | Native interrupted coding turn |
+| A06 | Native Claude revision 2 paired in the coding trial. Claude received the goal and pending edit in the same logical session, verified the first dirty file, and edited only the second | Covered for the manual handoff |
+| A07 | Native Codex revision 3 paired after receiving Claude's reply and both dirty paths. Both working file hashes and staged baselines matched after the return | Covered for the manual handoff |
+| A08 | Simulated one-shot fallback in both directions after source exit. Codex monitoring pauses on allowlisted provider limit reasons tested with fixtures | Naturally observed limit and managed fallback |
 | A09 | Simulated both constrained, with pause and no repeat attempt | Real concurrent limit observations |
 | A10 | Simulated auth, network and approval failures with distinct decisions | Native failure handling and interactive approvals |
-| A11 | Simulated wrapper crash, process-group recovery and no replay | Native crash with partial tool effects |
+| A11 | Local subprocess fixtures verified that a wrapper crash preserves a partial edit through reviewed recovery and that interrupt cleanup stops a descendant that ignores SIGTERM. During the native Codex wait trial the prompt briefly had no matching reply, then `WAIT_FINISHED` paired and the fixture stayed intact | Observe a native cancellation with no later reply and test crash recovery separately |
 | A12 | Simulated managed writer contention and lingering child detection | Managed native launch. Independent native terminals remain user-controlled |
-| A13 | Simulated duplicates, malformed input, partial turns and reversed capture order | Native interruption and ordering under managed launch |
-| A14 | Persisted model preferences and simulated model confirmation or unknown | Native model change with retained logical session |
+| A13 | Simulated duplicates, malformed input, partial turns, reversed capture order and journal contention | Native interruption and ordering under managed launch |
+| A14 | Native Codex reported `gpt-6.2-sol` on revision 1 and `gpt-6.1-terra` on revision 3 in the same logical session | Covered for the manual Codex model change |
 | A15 | Reopened local journal with logical ID, task, revisions and preferences | Native managed resume |
 | A16 | Simulated redaction, bounded exports and metadata-only capture report | Review real context before each transfer |
 | A17 | Redirected CLI subprocesses with `NO_COLOR` and no interactive prompt | Covered locally |
@@ -61,8 +61,9 @@ Use a reviewed disposable Git repository, two harmless uncommitted fixture
 files and user-approved short prompts. Set distinct model preferences per
 provider in Continuum and select the available models in the native UIs.
 
-1. Install the optional hooks in the disposable repository. Review project
-   and hook trust in Codex, then run `continuum doctor --codex-hooks`.
+1. Install the optional hooks in the disposable repository and run
+   `continuum hooks codex --check` and `continuum hooks claude --check`.
+   Review project and hook trust in Codex, then run `continuum doctor --codex-hooks`.
    Check for both expected commands before submitting the first prompt.
 2. Save an explicit task and prepare a revision for Codex. Paste the reviewed
    revision in a fresh Codex session with a short instruction to reply using
@@ -70,11 +71,50 @@ provider in Continuum and select the available models in the native UIs.
    `continuum capture codex` and record verified progress.
 3. Prepare for Claude in the same worktree. Check that the body has the goal
    and Codex phrase. Paste the reviewed body and request a different short
-   phrase. Exit and check the paired revision with `continuum capture claude`.
+   phrase. Optionally copy the reviewed revision with
+   `continuum export claude REVISION --clipboard`. Exit and check the paired
+   revision with `continuum capture claude`.
 4. Preview and prepare for Codex again. Check the first Codex revision and
    its watermark in the header, then check for Claude's phrase. Use a fresh
    Codex session, send the reviewed revision and confirm the captured pair.
    Verify the logical ID, model preferences, next step and unchanged files.
+5. Return to Claude in a fresh session. Check the earlier paired Claude
+   revision and confirm the Codex reply is in the updates. Submit the
+   reviewed revision, confirm the new pair and compare both file hashes.
 
 Record CLI versions and which capture stages were observed. A missing pair
 means the trial still lacks the evidence required for an incremental return.
+
+## Native coding trial
+
+Use a separate disposable worktree with two fixture files staged as a
+baseline. A staged baseline lets `git diff` isolate the native edits
+without requiring a commit. Review native project and hook trust and the
+account's credit settings before submitting each revision.
+
+1. In Codex, append one line to the first file. Exit Codex and confirm
+   the paired revision, the exact unstaged edit and the unchanged second
+   file and index. Checkpoint the result and set the next step for Claude.
+2. Verify Claude's handoff contains the goal, checkpoint and first edit's
+   path. In Claude, append one line to the second file. Exit and check the
+   pair, both unstaged edits and the unchanged index.
+3. Choose a different available Codex model, save its preference and
+   verify the return handoff contains it and the conversation updates
+   since the first Codex pair. Select that model in the native UI and
+   have Codex verify both files. Check the observed model or explicit
+   unknown, logical session, final pair and unchanged file contents.
+
+## Native interruption trial
+
+1. Prepare a separate disposable Git worktree with a staged text fixture
+   and the regular project hooks. Prepare one reviewed prompt that asks
+   the native CLI to run a single local wait without editing the worktree.
+2. With consent, submit the prompt and cancel while the wait is running.
+   Exit the CLI. Check the fixture hash and Git index, then record whether
+   the journal has the prompt, a later reply, or a gap. A late or missing
+   hook alone cannot prove how the native turn ended.
+3. If there is a gap, confirm recovery requires a reviewed checkpoint.
+   Save the verified result and a fresh next step, prepare a recovery
+   revision and verify the excerpt is labeled `prompt (no recorded reply)`
+   when it contains the interrupted request. Keep crash and expiry checks
+   separate from this interactive cancellation observation.

@@ -24,7 +24,14 @@ from rich.table import Table
 from rich.text import Text
 
 from continuum import __version__
-from continuum.adapters import hook_settings, install_hooks, login_status, parse_hook
+from continuum.adapters import (
+    HOOK_EVENTS,
+    configured_hooks,
+    hook_settings,
+    install_hooks,
+    login_status,
+    parse_hook,
+)
 from continuum.codex_probe import Usage, probe
 from continuum.config import Settings, load
 from continuum.routing import Failure
@@ -218,7 +225,7 @@ def usage(
         previous = notice
         if not watch:
             return
-        if result == Usage() or result.included is False or result.spend_blocked:
+        if result == Usage() or result.blocked:
             typer.echo("Monitoring paused. Check native usage before continuing.")
             return
         time.sleep(300)
@@ -352,6 +359,7 @@ def doctor(
             console.print(
                 "Project hook file exists. Check project trust and review /hooks in Codex."
             )
+            console.print("Run continuum hooks codex --check to verify the local commands.")
     if usage:
         result = asyncio.run(probe())
         console.print("Codex App Server · current observation")
@@ -484,19 +492,42 @@ def hooks(
     install: Annotated[bool, typer.Option("--install")] = False,
     status_line: Annotated[bool, typer.Option("--status-line")] = False,
     warn_at: Threshold = None,
+    check: Annotated[bool, typer.Option("--check", help="Check the project file offline.")] = False,
 ) -> None:
-    """Print opt-in project hook settings. Review and merge manually."""
+    """Print, install or check opt-in project hook settings."""
     validate_provider(provider)
+    if check:
+        if install or status_line or warn_at is not None:
+            raise typer.BadParameter("Use --check by itself.")
+        try:
+            configured = configured_hooks(project_root(Path.cwd()), provider)
+        except (ValueError, OSError) as exc:
+            message = str(exc) if isinstance(exc, ValueError) else "Cannot read project hooks."
+            typer.echo(message, err=True)
+            raise typer.Exit(1) from None
+        for event in HOOK_EVENTS:
+            status = "configured" if event in configured else "missing or different"
+            typer.echo(f"{event}: {status}")
+        if not all(event in configured for event in HOOK_EVENTS):
+            typer.echo(f"Compare the project file with continuum hooks {provider}.", err=True)
+            raise typer.Exit(1)
+        typer.echo("Project file checked. Verify native trust and capture separately.")
+        return
     if status_line and provider != "claude":
         raise typer.BadParameter("Use --status-line with claude only.")
     warn_at = warn_at or (settings().warn_at if status_line else 80)
     if not install:
         typer.echo(hook_settings(provider, status_line=status_line, threshold=warn_at))
         return
-    state = store()
+    state = store(create=False)
     if not state.ignored():
         typer.echo("Add .continuum/ to Git exclusions before installing hooks.", err=True)
         raise typer.Exit(1)
+    try:
+        state.initialize()
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        typer.echo(f"Cannot initialize state: {exc}", err=True)
+        raise typer.Exit(1) from None
     try:
         path = install_hooks(state.root, provider, status_line=status_line, threshold=warn_at)
     except (OSError, ValueError):
@@ -521,6 +552,12 @@ def hook(provider: str) -> None:
             raise ValueError("Initialize private project state first")
         state.initialize()
         state.record(event)
+    except BlockingIOError:
+        typer.echo(
+            "Continuum journal is busy. This hook was not recorded. Inspect before switching.",
+            err=True,
+        )
+        raise typer.Exit(1) from None
     except (ValueError, RecursionError, OSError, sqlite3.Error):
         typer.echo(
             "Continuum could not journal this hook. Inspect state before switching.", err=True
@@ -594,16 +631,58 @@ def recover(
 
 @app.command("export")
 def export_handoff(
-    provider: str, revision: Annotated[int, typer.Argument(min=1, max=2**63 - 1)]
+    provider: str,
+    revision: Annotated[int, typer.Argument(min=1, max=2**63 - 1)],
+    clipboard: Annotated[
+        bool, typer.Option("--clipboard", help="Replace the macOS clipboard with this revision.")
+    ] = False,
+    stdout: Annotated[
+        bool, typer.Option("--stdout", help="Print only the exact verified handoff text.")
+    ] = False,
 ) -> None:
-    """Save a verified revision to the private .continuum/HANDOFF.md file."""
+    """Export a verified revision to Markdown, the macOS clipboard or stdout."""
     validate_provider(provider)
+    if stdout and clipboard:
+        typer.echo("Use either --stdout or --clipboard.", err=True)
+        raise typer.Exit(2)
     try:
-        store(create=False).export_revision(provider, revision)
+        state = store(create=False)
+        if stdout or clipboard:
+            if clipboard and sys.platform != "darwin":
+                raise ValueError("Clipboard export requires macOS.")
+            body = state.verify_revision(provider, revision)
+            if clipboard:
+                copy_handoff(body)
+        else:
+            state.export_revision(provider, revision)
     except (ValueError, OSError, sqlite3.Error) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
-    typer.echo("Saved .continuum/HANDOFF.md locally. Review before sharing.")
+    if stdout:
+        typer.echo(body.encode("utf-8"), nl=False)
+        typer.echo(
+            "\nReview before sending. The next provider prompt may consume credits.", err=True
+        )
+    elif clipboard:
+        typer.echo(f"Copied {provider} revision {revision} to the macOS clipboard.")
+        typer.echo("Review before sending. The next provider prompt may consume credits.", err=True)
+    else:
+        typer.echo("Saved .continuum/HANDOFF.md locally. Review before sharing.")
+
+
+def copy_handoff(body: str) -> None:
+    try:
+        subprocess.run(
+            ["/usr/bin/pbcopy"],
+            input=body.encode("utf-8"),
+            env={**os.environ, "LC_ALL": "en_US.UTF-8"},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("Could not copy the revision. Use export without --clipboard.") from None
 
 
 @app.command()

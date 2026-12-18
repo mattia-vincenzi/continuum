@@ -4,9 +4,14 @@ import json
 import os
 import re
 import shlex
+import stat
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+HOOK_EVENTS = ("UserPromptSubmit", "Stop")
+HOOK_FILES = {"codex": "hooks.json", "claude": "settings.local.json"}
+HOOK_SETTINGS_LIMIT = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -58,16 +63,14 @@ def parse_hook(provider: str, root: Path, raw: bytes) -> Event:
 
 
 def hook_command(provider: str) -> str:
-    if provider not in ("codex", "claude"):
+    if provider not in HOOK_FILES:
         raise ValueError("Unsupported provider")
     return shlex.join([sys.executable, "-I", "-m", "continuum.cli", "hook", provider])
 
 
 def hook_settings(provider: str, *, status_line: bool = False, threshold: int = 80) -> str:
     command = {"type": "command", "command": hook_command(provider)}
-    settings: dict[str, object] = {
-        "hooks": {name: [{"hooks": [command]}] for name in ("UserPromptSubmit", "Stop")}
-    }
+    settings: dict[str, object] = {"hooks": {name: [{"hooks": [command]}] for name in HOOK_EVENTS}}
     if status_line:
         if provider != "claude" or not 1 <= threshold <= 100:
             raise ValueError("Status line requires Claude and a threshold from 1 to 100.")
@@ -95,7 +98,7 @@ def install_hooks(
     settings = hook_settings(provider, status_line=status_line, threshold=threshold)
     directory = root / f".{provider}"
     directory.mkdir(mode=0o700, exist_ok=True)
-    filename = "hooks.json" if provider == "codex" else "settings.local.json"
+    filename = HOOK_FILES[provider]
     parent = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fd = os.open(
@@ -109,6 +112,62 @@ def install_hooks(
     finally:
         os.close(parent)
     return directory / filename
+
+
+def configured_hooks(root: Path, provider: str) -> set[str]:
+    """Recognize generated hook commands in the local project file."""
+    command = hook_command(provider)
+    filename = HOOK_FILES[provider]
+    try:
+        parent = os.open(root / f".{provider}", os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        finally:
+            os.close(parent)
+    except FileNotFoundError:
+        return set()
+    except OSError:
+        raise ValueError(f"Cannot safely open .{provider}/{filename}.") from None
+
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_nlink != 1
+            or info.st_mode & 0o022
+        ):
+            raise ValueError(f"Use an owner-controlled regular .{provider}/{filename} file.")
+        raw = stream.read(HOOK_SETTINGS_LIMIT + 1)
+    if len(raw) > HOOK_SETTINGS_LIMIT:
+        raise ValueError("Project hook settings exceed 256 KiB.")
+    try:
+        settings = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise ValueError("Invalid project hook settings JSON.") from None
+    hooks = settings.get("hooks", {}) if isinstance(settings, dict) else None
+    if not isinstance(hooks, dict):
+        raise ValueError("Expected a hooks object in project hook settings.")
+
+    configured = set()
+    for event in HOOK_EVENTS:
+        groups = hooks.get(event, [])
+        if not isinstance(groups, list):
+            continue
+        for group in groups:
+            if not isinstance(group, dict) or group.get("matcher") not in (None, "", "*"):
+                continue
+            handlers = group.get("hooks")
+            if isinstance(handlers, list) and any(
+                isinstance(handler, dict)
+                and handler.get("type") == "command"
+                and handler.get("command") == command
+                and handler.get("async", False) is False
+                for handler in handlers
+            ):
+                configured.add(event)
+                break
+    return configured
 
 
 def login_status(provider: str) -> str:

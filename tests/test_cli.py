@@ -72,5 +72,6 @@ def test_doctor_preserves_hook_result_when_usage_unknown(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert "Codex project hooks via App Server: not listed" in result.stdout
     assert "Check project trust and review /hooks" in result.stdout
+    assert "continuum hooks codex --check" in result.stdout
     assert "Included usage allowed: unknown" in result.stdout
     assert probe.await_args_list == [call(tmp_path, usage=False), call()]

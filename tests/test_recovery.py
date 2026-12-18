@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from continuum import cli
 from continuum.adapters import Event
 from continuum.cli import app
 from continuum.store import Store
@@ -72,6 +73,41 @@ def test_uncertain_recovery_requires_checkpoint(state):
     assert "Inspected work" in state.recover("codex")
 
 
+@pytest.mark.parametrize(("source", "target"), [("codex", "claude"), ("claude", "codex")])
+@pytest.mark.parametrize("matched", [False, True])
+def test_native_capture_gap_stays_visible_after_review(state, source, target, matched):
+    prompt = state.handoff(source) if matched else "Check leap year"
+    revision = 2 if matched else 1
+    state.record(Event(source, "simulated-native", "turn", "prompt", "old", prompt))
+    Path("parser.py").write_text("# partially edited")
+    runner = CliRunner()
+    args = ["recover", target, "--share"]
+    blocked = runner.invoke(app, args)
+    assert blocked.exit_code == 1 and "--reviewed" in blocked.stderr
+
+    reviewed = runner.invoke(app, ["checkpoint", "Reviewed the partial edit.", "--reviewed"])
+    assert reviewed.exit_code == 0, reviewed.output
+    recovered = runner.invoke(app, args)
+    assert recovered.exit_code == 0, recovered.output
+    expected = "[Handoff revision 1, through event 3]" if matched else prompt
+    assert f'{source} prompt (no recorded reply): "{expected}"' in recovered.stdout
+    assert "Task status: pending" in recovered.stdout
+    assert "Reviewed the partial edit." in recovered.stdout and "parser.py" in recovered.stdout
+    state.verify_revision(target, revision)
+
+    state.record(Event(source, "simulated-native", "turn", "assistant", "old", "Checked date"))
+    stale = runner.invoke(app, ["export", target, str(revision), "--stdout"])
+    assert stale.exit_code == 1 and not stale.stdout
+    assert "Local activity changed" in stale.stderr
+    refreshed = runner.invoke(app, args)
+    assert refreshed.exit_code == 0, refreshed.output
+    assert "no recorded reply" not in refreshed.stdout
+    if matched:
+        assert expected not in refreshed.stdout
+    assert f'{source} assistant: "Checked date"' in refreshed.stdout
+    assert Path("parser.py").read_text() == "# partially edited"
+
+
 def test_export_regenerates_only_current_revision(state):
     first = state.handoff("codex")
     file = state.directory / "HANDOFF.md"
@@ -89,6 +125,113 @@ def test_export_regenerates_only_current_revision(state):
     file.unlink()
     state.export_revision("claude", 2)
     assert file.read_text() == second
+
+
+def test_stdout_returns_exact_verified_utf8_without_writing(state, monkeypatch):
+    state.save_checkpoint("Tested leap day · 29 février")
+    body = state.handoff("claude")
+    before = state.path.read_bytes()
+    monkeypatch.setattr(cli, "copy_handoff", lambda _: pytest.fail("Clipboard called"))
+    runner = CliRunner()
+    args = ["export", "claude", "1", "--stdout"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert result.stdout_bytes == body.encode("utf-8")
+    assert "may consume credits" in result.stderr
+    assert state.path.read_bytes() == before
+    assert not (state.directory / "HANDOFF.md").exists()
+
+    conflict = runner.invoke(app, [*args, "--clipboard"])
+    assert conflict.exit_code == 2 and conflict.stdout_bytes == b""
+
+    state.next_step("New step")
+    stale = runner.invoke(app, args)
+    assert stale.exit_code == 1 and stale.stdout_bytes == b""
+    assert "Local activity changed" in stale.stderr
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_clipboard_copies_only_verified_body(state, monkeypatch, provider):
+    state.save_checkpoint("Tested leap day · 29 février")
+    body = state.handoff(provider)
+    before = state.path.read_bytes()
+    run = subprocess.run
+    copied = []
+
+    def simulate(command, **kwargs):
+        if command != ["/usr/bin/pbcopy"]:
+            return run(command, **kwargs)
+        assert kwargs["timeout"] == 3 and kwargs["check"]
+        assert kwargs["env"]["LC_ALL"] == "en_US.UTF-8"
+        copied.append(kwargs["input"])
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "run", simulate)
+    result = CliRunner().invoke(app, ["export", provider, "1", "--clipboard"])
+    assert result.exit_code == 0, result.output
+    assert copied == [body.encode("utf-8")]
+    assert f"Copied {provider} revision 1" in result.stdout
+    assert "may consume credits" in result.stderr
+    assert body not in result.output
+    assert before == state.path.read_bytes()
+    assert not (state.directory / "HANDOFF.md").exists()
+
+
+@pytest.mark.parametrize(
+    "stale,reason",
+    [
+        ("provider", "latest prepared provider and revision"),
+        ("git", "Git changed"),
+        ("unknown git", "Git state could not be verified"),
+        ("watermark", "Local activity changed"),
+        ("newer revision", "latest prepared provider and revision"),
+    ],
+)
+def test_clipboard_rejects_stale_revision(state, monkeypatch, stale, reason):
+    state.handoff("codex")
+    provider = "codex"
+    if stale == "provider":
+        provider = "claude"
+    elif stale == "git":
+        Path("changed.txt").write_text("dirty")
+    elif stale == "unknown git":
+        monkeypatch.setattr("continuum.store.checkpoint", lambda _: "Git status unknown")
+    elif stale == "watermark":
+        state.next_step("New step")
+    else:
+        state.handoff("claude")
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    monkeypatch.setattr(cli, "copy_handoff", lambda _: pytest.fail("Clipboard called"))
+    result = CliRunner().invoke(app, ["export", provider, "1", "--clipboard"])
+    assert result.exit_code == 1 and reason in result.stderr
+    assert not (state.directory / "HANDOFF.md").exists()
+
+
+def test_clipboard_on_unsupported_platform(state, monkeypatch):
+    state.handoff("codex")
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    monkeypatch.setattr(cli, "copy_handoff", lambda _: pytest.fail("Clipboard called"))
+    result = CliRunner().invoke(app, ["export", "codex", "1", "--clipboard"])
+    assert result.exit_code == 1 and "requires macOS" in result.stderr
+    assert CliRunner().invoke(app, ["export", "codex", "1"]).exit_code == 0
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        FileNotFoundError(),
+        subprocess.TimeoutExpired("pbcopy", 3),
+        subprocess.CalledProcessError(1, "pbcopy", stderr=b"private message"),
+    ],
+)
+def test_clipboard_failure_does_not_echo_input(monkeypatch, error):
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    with pytest.raises(ValueError, match=r"Use export without --clipboard\.$"):
+        cli.copy_handoff("private message")
 
 
 @pytest.mark.parametrize("entry", ["symlink", "hardlink", "modified", "fifo"])

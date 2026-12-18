@@ -26,6 +26,19 @@ Later: a signed/verified Homebrew tap or formula after tests. `brew install cont
 
 Troubleshooting: missing binaries → follow official install docs; unknown quota → not a failure; incompatible version → update only after discovery; authentication failure → use official provider login separately.
 
+## Verified versions on the target Mac
+
+The user-level install was verified on macOS arm64 with Python 3.14.5,
+uv 0.11.14 and Git 2.54.0. The isolated installation and simulated roundtrip
+also passed with Python 3.12.13. Manual capture was exercised with Codex CLI
+0.178.0 and Claude Code 2.1.352. Managed launch and automatic switching
+remain fixture-only. See [Provider discovery](PROVIDER_DISCOVERY.md) for
+the evidence and [MVP acceptance](MVP.md) for open native checks.
+
+Generated hooks reference the Python executable from the installation that
+created them. In existing projects, keep using that installation or explicitly
+review and update the commands before switching to the user-level install.
+
 ## Verify installation in disposable projects
 
 Run `.venv/bin/python scripts/check_install.py` from the source checkout after
@@ -33,6 +46,12 @@ Run `.venv/bin/python scripts/check_install.py` from the source checkout after
 cache. It downloads dependencies and installs the package without editable
 mode. It runs init and task in nested folders of two disposable Git repositories,
 then checks independent handoffs and unchanged AGENTS.md and CLAUDE.md.
-The test removes its temporary directory on exit. No provider login is needed.
+In one repository it executes generated hook commands with simulated native
+input, keeps two uncommitted fixture files, and checks incremental returns
+to both providers, model preferences, exact prompt export and stale revision
+rejection. The test removes its temporary directory on exit. It makes no
+provider requests and requires no provider login.
+Use `--python 3.12` to test the minimum supported minor version. A missing
+interpreter is downloaded into the temporary test directory.
 Keep the Python constraint quoted. On the first Mac test uv selected Python
 3.11 without this constraint.

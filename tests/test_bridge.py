@@ -1,12 +1,17 @@
 """Simulated native hooks only. No provider subprocesses."""
 
+import fcntl
 import json
+import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event as Signal
 
 import pytest
 from typer.testing import CliRunner
 
+from continuum.adapters import Event
 from continuum.cli import app
 from continuum.store import Store
 
@@ -22,12 +27,12 @@ def project(tmp_path, monkeypatch):
     return state
 
 
-def emit(state, provider, event, text, turn="t1"):
+def emit(state, provider, event, text, turn="t1", *, model="observed"):
     data = dict(
         cwd=str(state.root),
         session_id="native-" + provider,
         hook_event_name=event,
-        model="observed",
+        model=model,
         prompt=text,
         last_assistant_message=text,
         transcript_path="/never/read",
@@ -72,6 +77,20 @@ def test_crash_and_late_stop(project):
     assert CliRunner().invoke(app, ["prepare", "claude", "--share"]).exit_code != 0
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_observed_model_survives_missing_model_from_same_turn(project, reverse):
+    known = ("UserPromptSubmit", "Inspect the worktree")
+    unknown = ("Stop", "Worktree checked")
+    if reverse:
+        known, unknown = unknown, known
+    emit(project, "codex", *known)
+    emit(project, "codex", *unknown, model=None)
+    assert Store(project.root).snapshot()["last_observed"] == "codex · model observed"
+
+    emit(project, "codex", "UserPromptSubmit", "Another turn", "t2", model=None)
+    assert project.snapshot()["last_observed"] == "codex · model unknown"
+
+
 def test_bad_event(project):
     for value in ["{", "[]", '{"cwd":"/"}']:
         result = CliRunner().invoke(app, ["hook", "codex"], input=value)
@@ -109,6 +128,90 @@ def test_hook_install_and_subprocess(project, provider, file):
     assert "print example" in project.handoff()
 
 
+@pytest.mark.parametrize(
+    "provider,file", [("codex", ".codex/hooks.json"), ("claude", ".claude/settings.local.json")]
+)
+def test_hook_check_from_subfolder(tmp_path, monkeypatch, provider, file):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    monkeypatch.chdir(nested)
+    runner = CliRunner()
+    check = ["hooks", provider, "--check"]
+    path = tmp_path / file
+
+    missing = runner.invoke(app, check)
+    assert missing.exit_code == 1
+    assert missing.stdout.count("missing or different") == 2
+    assert not path.parent.exists()
+
+    generated = runner.invoke(app, ["hooks", provider])
+    assert generated.exit_code == 0
+    path.parent.mkdir()
+    settings = json.loads(generated.stdout)
+    settings["hooks"]["Stop"].append(
+        {"matcher": "*", "hooks": [{"type": "command", "command": "private-unrelated-hook"}]}
+    )
+    original = json.dumps(settings)
+    path.write_text(original)
+    result = runner.invoke(app, check)
+    assert result.exit_code == 0, result.output
+    assert "UserPromptSubmit: configured" in result.stdout
+    assert "Stop: configured" in result.stdout
+    assert "Verify native trust and capture separately" in result.stdout
+    assert "private-unrelated-hook" not in result.output
+    assert path.read_text() == original
+
+    settings["hooks"]["Stop"][0]["hooks"][0]["command"] = "/old/fixture-python private-command"
+    path.write_text(json.dumps(settings))
+    mismatch = runner.invoke(app, check)
+    assert mismatch.exit_code == 1
+    assert "UserPromptSubmit: configured" in mismatch.stdout
+    assert "Stop: missing or different" in mismatch.stdout
+    assert "private-command" not in mismatch.output
+    assert not (tmp_path / ".continuum").exists()
+
+
+@pytest.mark.parametrize("kind", ["directory-link", "file-link", "fifo", "malformed", "oversized"])
+def test_hook_check_rejects_unsafe_settings(tmp_path, monkeypatch, kind):
+    monkeypatch.chdir(tmp_path)
+    directory = tmp_path / ".codex"
+    file = directory / "hooks.json"
+    private = tmp_path / "private"
+    private.mkdir()
+    private_file = private / "hooks.json"
+    private_file.write_text("private-fixture")
+    if kind == "directory-link":
+        directory.symlink_to(private, target_is_directory=True)
+    else:
+        directory.mkdir()
+        if kind == "file-link":
+            file.symlink_to(private_file)
+        elif kind == "fifo":
+            os.mkfifo(file)
+        elif kind == "malformed":
+            file.write_text("{private-fixture")
+        else:
+            file.write_bytes(b"x" * (256 * 1024 + 1))
+    result = CliRunner().invoke(app, ["hooks", "codex", "--check"])
+    assert result.exit_code == 1, result.output
+    assert "private-fixture" not in result.output
+    assert private_file.read_text() == "private-fixture"
+    assert not (tmp_path / ".continuum").exists()
+
+
+def test_hook_install_refuses_before_creating_unignored_state(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    runner = CliRunner()
+    blocked = runner.invoke(app, ["hooks", "codex", "--check", "--install"])
+    assert blocked.exit_code == 2 and "Use --check by itself" in blocked.output
+    blocked = runner.invoke(app, ["hooks", "codex", "--install"])
+    assert blocked.exit_code == 1 and "Git exclusions" in blocked.output
+    assert not (tmp_path / ".continuum").exists()
+    assert not (tmp_path / ".codex").exists()
+
+
 def test_exclusion_and_symlink(project):
     runner = CliRunner()
     Path(".gitignore").write_text("")
@@ -128,6 +231,52 @@ def test_migration_and_lock(project):
     assert "Finish two files" in project.handoff()
     with project.writer(), pytest.raises(BlockingIOError):
         Store(project.root).set_task("conflict")
+
+
+def test_native_capture_waits_and_commits_after_writer_releases(project, monkeypatch):
+    contended = Signal()
+    real_flock = fcntl.flock
+
+    def observe_contention(fd, operation):
+        try:
+            real_flock(fd, operation)
+        except BlockingIOError:
+            contended.set()
+            raise
+
+    monkeypatch.setattr(fcntl, "flock", observe_contention)
+    body = project.handoff("codex")
+    event = Event("codex", "native-codex", "t1", "prompt", "fixture", body)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with project.writer():
+            # Opening a current journal does not need a competing schema write.
+            project.initialize()
+            pending = pool.submit(project.record, event)
+            assert contended.wait(timeout=5)
+            assert not pending.done()
+        pending.result(timeout=5)
+    project.record(event)
+    emit(project, "codex", "Stop", "Finished")
+    capture = project.capture(("codex",))[0]
+    assert capture.paired_revision == 1
+    assert sum(kind == "prompt" for _, _, kind, _ in project.history()) == 1
+
+
+def test_busy_native_hook_reports_no_capture(project, monkeypatch):
+    monkeypatch.setattr("continuum.store.CAPTURE_LOCK_WAIT", 0.02)
+    before = project.history()
+    data = {
+        "cwd": str(project.root),
+        "session_id": "simulated-native",
+        "prompt_id": "simulated-turn",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "private fixture",
+    }
+    with project.writer():
+        result = CliRunner().invoke(app, ["hook", "claude"], input=json.dumps(data))
+    assert result.exit_code == 1 and not result.stdout
+    assert "journal is busy" in result.stderr and "private fixture" not in result.stderr
+    assert project.history() == before
 
 
 def test_budget_review_and_task_boundary(project):
@@ -230,10 +379,83 @@ def test_wrong_target_or_edited_body_never_linked(project):
         assert db.execute("SELECT COUNT(*) FROM handoff_prompts").fetchone() == (0,)
 
 
+@pytest.mark.parametrize(
+    "target,paste_id,omit_title",
+    [
+        ("codex", None, True),
+        ("claude", "3502", False),
+        ("claude", "3502", True),
+        ("claude", "d635", True),
+    ],
+)
+def test_native_paste_pairs_revision(project, target, paste_id, omit_title):
+    body = project.handoff(target)
+    if omit_title:
+        body = body.split("\n", 1)[1]
+    prompt = body + "\nContinue with the second word. token=secretvalue"
+    if paste_id:
+        opening = f'\n\n<pasted_content id="{paste_id}">\n'
+        prompt = f'{opening}{prompt}\n</pasted_content id="{paste_id}">\n'
+    emit(project, target, "UserPromptSubmit", prompt)
+    assert project.capture((target,))[0].paired_revision is None
+    emit(project, target, "Stop", "finished")
+    assert project.capture((target,))[0].paired_revision == 1
+    preview = project.preview(target, budget=12288, no_history=False)
+    assert "Conversation updates since" in preview
+    assert "Continue with the second word" in preview
+    assert "secretvalue" not in preview and "pasted_content" not in preview
+
+
+@pytest.mark.parametrize(
+    "change,target",
+    [
+        ("edit", "claude"),
+        ("other_watermark", "claude"),
+        ("different_paste_id", "claude"),
+        ("non_hex_paste_id", "claude"),
+        ("prefix", "claude"),
+        ("wrong_provider", "codex"),
+    ],
+)
+def test_native_paste_requires_exact_body(project, change, target):
+    body = project.handoff("claude").split("\n", 1)[1]
+    if change == "edit":
+        body = body.replace("Finish two files", "Change the goal")
+    if change == "other_watermark":
+        body = body.replace("local event 1\n", "local event 2\n")
+    start_id = "nothex" if change == "non_hex_paste_id" else "d635"
+    end_id = "d636" if change == "different_paste_id" else start_id
+    prefix = "Preface" if change == "prefix" else ""
+    opening = f'{prefix}\n\n<pasted_content id="{start_id}">\n'
+    prompt = f'{opening}{body}\n</pasted_content id="{end_id}">\n'
+    if change == "wrong_provider":
+        prompt = body
+    emit(project, target, "UserPromptSubmit", prompt)
+    emit(project, target, "Stop", "finished")
+    with project.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM handoff_prompts").fetchone() == (0,)
+    if change != "prefix":
+        rows = [
+            json.loads(payload) for _, _, kind, payload in project.history() if kind == "prompt"
+        ]
+        assert [row["text"] for row in rows] == ["[Unmatched handoff omitted]"]
+        preview = project.handoff()
+        assert "finished" in preview
+        assert "pasted_content" not in preview and "[Unmatched handoff omitted]" not in preview
+
+
+def test_ordinary_claude_paste_is_preserved(project):
+    body = '\n\n<pasted_content id="fixture">\nReview the parser.\n</pasted_content id="fixture">\n'
+    emit(project, "claude", "UserPromptSubmit", body)
+    emit(project, "claude", "Stop", "finished")
+    assert "Review the parser." in project.handoff()
+
+
 def test_v2_upgrade_preserves_prepared_handoff(project):
     body = project.handoff("claude")
     with project.connect() as db:
         db.executescript("DROP TABLE handoff_prompts; PRAGMA user_version=2;")
-    project.initialize()
     emit(project, "claude", "UserPromptSubmit", body)
+    with project.connect() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
     assert "revision 1" in project.snapshot()["last_handoff_prompt"]

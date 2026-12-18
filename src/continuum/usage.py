@@ -28,19 +28,22 @@ def codex_notice(usage: Usage, threshold: int) -> Notice:
     if usage.remaining is not None:
         parts.append(f"spend cap {usage.remaining}% remaining")
         high |= 100 - usage.remaining >= threshold
-    blocked = usage.included is False or usage.spend_blocked
-    if blocked:
+    if usage.limit_reason is not None:
+        parts.append(f"PAUSE · provider reports {usage.limit_reason}")
+    elif usage.blocked:
         parts.append("PAUSE · included use unavailable or spend control reached")
     elif usage.included is None:
         parts.append("included use unknown")
-    if high or blocked:
+    if high or usage.blocked:
         parts.append("Save a checkpoint and consider switching to Claude after checking its quota.")
     used = usage.spend is not None and Decimal(usage.spend[0]) > 0
     if used:
         parts.append("Check billing before continuing. Activity may include other sessions.")
     if usage.credits is True:
         parts.append("Credits available. Current spending unknown.")
-    return Notice("Codex · " + " · ".join(parts), high or blocked or used, high or blocked)
+    return Notice(
+        "Codex · " + " · ".join(parts), high or usage.blocked or used, high or usage.blocked
+    )
 
 
 def claude_notice(raw: bytes, threshold: int) -> Notice:

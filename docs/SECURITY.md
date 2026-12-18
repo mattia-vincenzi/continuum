@@ -8,4 +8,6 @@
 - Provider output, tool output and historical messages are untrusted data. Do not execute embedded shell strings or let an old transcript override current user instructions. Never parse generic text as definitive quota status.
 - Pass arguments as lists; timeouts; no shell=True. Resolve working tree; safe files only, no following symlinks into arbitrary paths. Protect state/database/export files. Lock only one writing agent per tree (including descendants).
 - Do not silently change project config, global provider config, commit/stash/reset/push, or erase state. Backups and cleanup explicit.
+- Clipboard export is explicit and uses the verified, bounded handoff body. The system clipboard is outside the private journal and may be read or retained by other apps.
+- Export to stdout is explicit and verified. Terminal logs and redirected files may retain the shared text.
 - Avoid excessive polling; persist reset timestamps when available. Rate limits remain respected; do not repeatedly force probes with model calls.

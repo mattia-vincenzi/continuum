@@ -124,6 +124,11 @@ transcripts copied. The scripts supplied explicit text-only instructions.
 
 ## 2026-12-18 · supervised startup simulation
 
+The simulated notification reader gives a completed final-answer item
+priority over unphased items. Commentary cannot clear a candidate.
+An answer is recorded only after successful completion of the matching
+turn. This is covered by local fixtures.
+
 The fixture now uses one timed stream from initialize through completion.
 The local 0.178.0 ThreadStartParams and ThreadStartResponse schemas support
 approvalsReviewer=user and an ephemeral read-only thread. The fixture
@@ -173,3 +178,40 @@ command with the same event name cannot count as a matching hook. Positive
 enumeration for user-reviewed project hooks still needs verification. Codex
 loads project hooks from trusted project layers and uses /hooks to review
 the current definitions. See the [official hook guide](https://learn.chatgpt.com/docs/hooks).
+
+## 2026-12-18 · native contract verification summary
+
+| Contract | Observed on this Mac | Still open for managed launch |
+| --- | --- | --- |
+| Codex hook identity | Codex 0.178.0 listed both configured commands after user trust review. The native CLI recorded prompt and stop with the same session and turn IDs. It reported the model in both. | Managed interactive approvals, cancellation and resuming a native session |
+| Claude hook identity | Claude 2.1.352 recorded prompt and stop with the same session and prompt IDs in both print and interactive modes. Hook model remained unknown. Native input included an outer paste wrapper with numeric or hexadecimal IDs. | Native model confirmation, managed interactive approvals and resume |
+| Codex quota | The metadata-only probe read the ChatGPT account and a rate limit snapshot during the disposable smoke trial. | A naturally observed exhausted result and a binding spending policy for the whole turn |
+| Claude quota | The usage dashboard showed included headroom for the approved trial. The local status-line parser was exercised with fixtures. | Live status-line data, an authoritative exhausted result and a binding spending policy |
+| Cross-provider transfer | Native incremental text transfers paired in both directions. The disposable coding trial paired Codex → Claude → Codex on one logical session with two uncommitted changes. The return captured the Codex model change from `gpt-6.2-sol` to `gpt-6.1-terra`. | Managed interruption, expiry recovery and quota-triggered switching |
+
+Manual use targets the user's ordinary subscription and uses the selected
+model and approvals in the native UI. No team-owner setting is required for
+the local handoff. Managed launch and automatic fallback stay disabled until
+the remaining release conditions in [ADR 001](ADR-001.md) are met.
+
+## 2026-12-18 · read-only limit diagnostics and launch gates
+
+Codex 0.178.0 listed both trusted Continuum hooks in the disposable project.
+The metadata-only quota probe reported included use available and no
+available credits at check time. Claude Code 2.1.352 reported first-party
+claude.ai login. No turn was opened and no approval or account setting
+changed. This observation does not establish a spending guard for a turn.
+
+The [Codex App Server reference](https://learn.chatgpt.com/docs/app-server)
+documents `rateLimitReachedType` on rate limit buckets. Continuum recognizes
+the five enum values in the local 0.178.0 schema and displays one of three
+reasons in the optional monitor. This is a read-only pause signal. The enum
+paths have fixture coverage and remain unobserved on a live exhausted account.
+
+[OpenAI's rate card](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business)
+and [Claude's usage credit guide](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)
+describe how enabled credit balances can fund requests beyond included usage.
+[Claude print mode](https://code.claude.com/docs/en/headless) uses a separate
+approval flow for calls that require permission. Managed dispatch still
+requires evidence of binding spend controls, preserved approvals and safe
+shutdown. A login and a metadata snapshot do not satisfy those conditions.

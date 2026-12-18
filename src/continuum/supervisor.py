@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -38,6 +38,9 @@ def group_exists(group: int) -> bool:
         os.killpg(group, 0)
     except ProcessLookupError:
         return False
+    except PermissionError:
+        # A denied probe cannot establish that the group is gone.
+        return True
     return True
 
 
@@ -54,18 +57,16 @@ os.execv(sys.argv[1], sys.argv[1:])
 def stop(process: subprocess.Popen[bytes]) -> None:
     # Only signal a group while its original, unreaped leader is ours.
     if process.poll() is None:
-        try:
+        with suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        try:
-            process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait(timeout=2)
+        # Keep the leader unreaped across both signals so its group ID
+        # cannot be reused if the leader exits before its children.
+        time.sleep(0.25)
+        # macOS can deny signaling a group whose only member is a zombie.
+        # The post-reap probe still has to confirm the group is absent.
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=2)
     deadline = time.monotonic() + 0.5
     while group_exists(process.pid):
         if time.monotonic() >= deadline:

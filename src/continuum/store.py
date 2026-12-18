@@ -9,6 +9,7 @@ import re
 import sqlite3
 import stat
 import subprocess
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -21,6 +22,9 @@ from continuum.context import checkpoint, clean, render
 from continuum.projection import history_jsonl, save_history, save_markdown
 from continuum.routing import Report
 from continuum.supervisor import exclusive, group_exists
+
+OMITTED_HANDOFF = "[Unmatched handoff omitted]"
+CAPTURE_LOCK_WAIT = 2.0
 
 
 def now() -> str:
@@ -101,7 +105,9 @@ class Store:
         self.path.chmod(0o600)
         with self.connect() as db:
             version = int(db.execute("PRAGMA user_version").fetchone()[0])
-            if version not in (0, 1, 2, 3):
+            if version == 3:
+                return
+            if version not in (0, 1, 2):
                 raise ValueError(f"Unsupported state schema: {version}")
             db.executescript("""
                 BEGIN IMMEDIATE;
@@ -307,11 +313,20 @@ class Store:
             )
 
     @contextmanager
-    def writer(self) -> Iterator[sqlite3.Connection]:
+    def writer(self, *, wait: float = 0) -> Iterator[sqlite3.Connection]:
         with self.connect() as db:
             fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                deadline = time.monotonic() + wait
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise
+                        time.sleep(min(remaining, 0.025))
                 db.execute("BEGIN IMMEDIATE")
                 yield db
                 db.commit()
@@ -319,31 +334,53 @@ class Store:
                 os.close(fd)
 
     @staticmethod
-    def prompt_text(db: sqlite3.Connection, provider: str, raw: str) -> tuple[str, int | None]:
-        text = clean(raw)
-        revision = None
-        if raw.startswith("# Continuum · "):
-            match = re.match(r"^# Continuum · [^\n]+\nRevision ([0-9]{1,18}) · ", raw)
-            row = (
-                db.execute(
-                    "SELECT body, watermark FROM handoffs WHERE revision=? AND target=?",
-                    (int(match[1]), provider),
-                ).fetchone()
-                if match
-                else None
+    def prompt_text(
+        db: sqlite3.Connection, provider: str, raw: str, *, native: bool = False
+    ) -> tuple[str, int | None]:
+        if native and provider == "claude":
+            paste = re.fullmatch(
+                r'\n{0,2}<pasted_content id="([0-9a-fA-F]{1,18})">\n(.*?)\n'
+                r'</pasted_content id="\1">\n?',
+                raw,
+                re.S,
             )
-            if match and row and (raw == row[0] or raw.startswith(row[0] + "\n")):
-                revision = int(match[1])
-                extra = clean(raw[len(row[0]) :].strip())
-                text = f"[Handoff revision {revision}, through event {row[1]}]"
-                if extra:
-                    text += "\n" + extra
-            else:
-                text = "[Unmatched handoff omitted]"
+            if paste and paste[2].startswith(("# Continuum · ", "Revision ")):
+                raw = paste[2]
+            elif re.match(
+                r'\n{0,2}<pasted_content id="[^"\n]{1,64}">\n'
+                r"(?:# Continuum · |Revision [0-9]+ · local event )",
+                raw,
+            ):
+                return OMITTED_HANDOFF, None
+        has_title = raw.startswith("# Continuum · ")
+        if not has_title and not (native and raw.startswith("Revision ")):
+            return clean(raw), None
+
+        revision_line = raw.partition("\n")[2] if has_title else raw
+        match = re.match(r"^Revision ([0-9]{1,18}) · local event [0-9]+\n", revision_line)
+        if not match:
+            return (OMITTED_HANDOFF if has_title else clean(raw)), None
+
+        revision = int(match[1])
+        row = db.execute(
+            "SELECT body, watermark FROM handoffs WHERE revision=? AND target=?",
+            (revision, provider),
+        ).fetchone()
+        if not row:
+            return OMITTED_HANDOFF, None
+
+        body = row[0] if has_title else row[0].partition("\n")[2]
+        if raw != body and not raw.startswith(body + "\n"):
+            return OMITTED_HANDOFF, None
+
+        text = f"[Handoff revision {revision}, through event {row[1]}]"
+        extra = clean(raw[len(body) :].strip())
+        if extra:
+            text += "\n" + extra
         return text, revision
 
     def record(self, event: Event) -> None:
-        with self.writer() as db:
+        with self.writer(wait=CAPTURE_LOCK_WAIT) as db:
             key = (event.provider, event.native, event.turn, event.kind)
             if db.execute(
                 "SELECT 1 FROM native_events WHERE provider=? AND native=? AND turn=? AND kind=?",
@@ -351,7 +388,7 @@ class Store:
             ).fetchone():
                 return
             text, revision = (
-                self.prompt_text(db, event.provider, event.text)
+                self.prompt_text(db, event.provider, event.text, native=True)
                 if event.kind == "prompt"
                 else (clean(event.text), None)
             )
@@ -370,9 +407,18 @@ class Store:
                     "INSERT OR REPLACE INTO state(key,value) VALUES('last_handoff_prompt',?)",
                     (f"{event.provider} · revision {revision} · event {seq}",),
                 )
+            observed_model = event.model
+            if observed_model == "unknown":
+                peer = db.execute(
+                    """SELECT model FROM native_events
+                       WHERE provider=? AND native=? AND turn=? AND kind!=?""",
+                    key,
+                ).fetchone()
+                if peer:
+                    observed_model = peer[0]
             db.execute(
                 "INSERT OR REPLACE INTO state(key,value) VALUES('last_observed',?)",
-                (f"{event.provider} · model {event.model}",),
+                (f"{event.provider} · model {observed_model}",),
             )
             if event.kind == "prompt":
                 db.execute(
@@ -443,26 +489,39 @@ class Store:
     def export_revision(self, provider: str, revision: int) -> None:
         with exclusive(self.root), self.writer() as db:
             self.require_idle(db)
-            self._verify_revision(db, provider, revision)
+            body = self._verify_revision(db, provider, revision)
             if not self.ignored() or not self.ignored("HANDOFF.md"):
                 raise ValueError("Exclude .continuum/ from Git before exporting.")
-            body = db.execute("SELECT body FROM handoffs WHERE revision=?", (revision,)).fetchone()
-            save_markdown(self.directory, db, body[0], self.ignored)
+            save_markdown(self.directory, db, body, self.ignored)
 
-    def verify_revision(self, provider: str, revision: int) -> None:
+    def verify_revision(self, provider: str, revision: int) -> str:
+        """Return the stored body after verifying the same SQLite snapshot."""
         with exclusive(self.root), self.writer() as db:
             self.require_idle(db)
-            self._verify_revision(db, provider, revision)
+            return self._verify_revision(db, provider, revision)
 
-    def _verify_revision(self, db: sqlite3.Connection, provider: str, revision: int | None) -> None:
+    def _verify_revision(self, db: sqlite3.Connection, provider: str, revision: int | None) -> str:
         row = db.execute(
-            """SELECT git_status FROM handoffs WHERE target=? AND revision=?
-               AND revision=(SELECT max(revision) FROM handoffs)
-               AND watermark=(SELECT coalesce(max(id),0) FROM events)""",
+            """SELECT git_status,body,watermark=(SELECT coalesce(max(id),0) FROM events)
+               FROM handoffs WHERE target=? AND revision=?
+               AND revision=(SELECT max(revision) FROM handoffs)""",
             (provider, revision),
         ).fetchone()
-        if not row or row[0] == "Git status unknown" or row[0] != checkpoint(self.root):
-            raise ValueError("Unmatched or stale handoff. Check Git and prepare a new revision.")
+        if not row:
+            raise ValueError(
+                "Unmatched or stale handoff. Check the latest prepared provider and revision."
+            )
+        saved_git, body, current_watermark = row
+        if not current_watermark:
+            raise ValueError(
+                "Unmatched or stale handoff. Local activity changed. Prepare a new revision."
+            )
+        current_git = checkpoint(self.root)
+        if "Git status unknown" in (saved_git, current_git):
+            raise ValueError("Unmatched or stale handoff. Git state could not be verified.")
+        if saved_git != current_git:
+            raise ValueError("Unmatched or stale handoff. Git changed. Prepare a new revision.")
+        return str(body)
 
     def begin_run(self, group: int, provider: str, prompt: str) -> None:
         with self.writer() as db:
@@ -660,17 +719,22 @@ class Store:
         # The task boundary applies to the prompt, the revision floor to each event.
         # This preserves replies arriving after the snapshot for a same-task prompt.
         rows = db.execute(
-            """SELECT e.kind,e.payload FROM events e
+            """SELECT CASE WHEN n.kind='prompt' AND a.event_id IS NULL
+                           THEN 'prompt (no recorded reply)' ELSE e.kind END, e.payload
+               FROM events e
                JOIN native_events n ON n.event_id=e.id
                JOIN native_events p ON p.provider=n.provider AND p.native=n.native
                    AND p.turn=n.turn AND p.kind='prompt'
+               LEFT JOIN native_events a ON a.provider=p.provider AND a.native=p.native
+                   AND a.turn=p.turn AND a.kind='assistant'
                LEFT JOIN handoff_prompts link ON link.event_id=p.event_id
                LEFT JOIN handoffs h ON h.revision=link.revision
                WHERE e.id>? AND p.event_id>? AND (h.watermark IS NULL OR h.watermark>=?)
-                   AND (n.kind!='prompt' OR link.event_id IS NULL
+                   AND (n.kind!='prompt' OR json_extract(e.payload,'$.text') IS NOT ?)
+                   AND (n.kind!='prompt' OR link.event_id IS NULL OR a.event_id IS NULL
                         OR instr(json_extract(e.payload,'$.text'),char(10))>0)
                ORDER BY e.id DESC LIMIT 7""",
-            (floor, boundary, boundary),
+            (floor, boundary, boundary, OMITTED_HANDOFF),
         ).fetchall()
         return baseline, rows
 

@@ -12,6 +12,14 @@ from typing import Any
 
 from continuum.adapters import hook_command, login_status
 
+LIMIT_REASONS = {
+    "rate_limit_reached": "rate limit reached",
+    "workspace_owner_credits_depleted": "workspace credits depleted",
+    "workspace_member_credits_depleted": "workspace credits depleted",
+    "workspace_owner_usage_limit_reached": "workspace usage limit reached",
+    "workspace_member_usage_limit_reached": "workspace usage limit reached",
+}
+
 
 @dataclass(frozen=True)
 class Usage:
@@ -23,6 +31,11 @@ class Usage:
     spend: tuple[str, str] | None = None
     remaining: int | None = None
     spend_blocked: bool = False
+    limit_reason: str | None = None
+
+    @property
+    def blocked(self) -> bool:
+        return self.included is False or self.spend_blocked or self.limit_reason is not None
 
 
 def hook_status(result: dict[str, Any], root: Path) -> str:
@@ -84,6 +97,7 @@ def parse_usage(result: dict[str, Any]) -> Usage:
         if all(type(flag) is bool for flag in flags):
             active = any(flags)
     cap = limits.get("individualLimit")
+    reached = limits.get("rateLimitReachedType")
     spend = None
     remaining = None
     if isinstance(cap, dict):
@@ -110,6 +124,7 @@ def parse_usage(result: dict[str, Any]) -> Usage:
         spend=spend,
         remaining=remaining,
         spend_blocked=limits.get("spendControlReached") is True,
+        limit_reason=LIMIT_REASONS.get(reached) if isinstance(reached, str) else None,
     )
 
 

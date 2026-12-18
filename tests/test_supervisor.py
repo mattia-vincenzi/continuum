@@ -1,5 +1,6 @@
 """Simulated transports only. No native CLI or network access."""
 
+import select
 import subprocess
 import sys
 import time
@@ -86,7 +87,8 @@ from pathlib import Path
 from continuum.store import Store
 from continuum.supervisor import supervised
 with supervised(Store(Path.cwd()), [sys.executable,'-I','-c',
-        'import time; print(1,flush=True); time.sleep(1)'],
+        'import time,pathlib; pathlib.Path("partial.txt").write_text("one edit"); '
+        'print(1,flush=True); time.sleep(1)'],
         provider="codex", prompt="saved before crash token=private") as p:
     assert p.stdout.readline()
     os._exit(22)
@@ -100,13 +102,32 @@ with supervised(Store(Path.cwd()), [sys.executable,'-I','-c',
     assert "saved before crash" in str(reopened.history()) and "private" not in str(
         reopened.history()
     )
+    assert Path("partial.txt").read_text() == "one edit"
     wait_gone(int(data["process_group"]))
     with pytest.raises(ValueError, match="Interrupted"), run_fake(state, fake("pass")):
         pytest.fail()
     assert CliRunner().invoke(app, ["checkpoint", "check"]).exit_code
     state.save_checkpoint("checked first file", reviewed=True)
-    assert "checked first file" in reopened.handoff("claude")
+    handoff = reopened.handoff("claude")
+    assert "checked first file" in handoff and "partial.txt" in handoff
+    assert Path("partial.txt").read_text() == "one edit"
     assert reopened.snapshot()["session_id"] == data["session_id"]
+
+
+def test_denied_group_probe_blocks_reviewed_checkpoint(state, monkeypatch):
+    with state.writer() as db:
+        db.execute("INSERT INTO state VALUES ('process_group','4242')")
+        db.execute("UPDATE state SET value='uncertain' WHERE key='task_status'")
+    before = state.snapshot()
+
+    def deny(group, sig):
+        assert (group, sig) == (4242, 0)
+        raise PermissionError
+
+    monkeypatch.setattr("continuum.supervisor.os.killpg", deny)
+    with pytest.raises(ValueError, match="group still present"):
+        state.save_checkpoint("Inspected work", reviewed=True)
+    assert state.snapshot() == before
 
 
 def test_interrupt_stops_leader(state):
@@ -117,6 +138,22 @@ def test_interrupt_stops_leader(state):
         raise KeyboardInterrupt
     assert p.poll() is not None
     assert not group_exists(p.pid)
+    assert state.snapshot()["task_status"] == "uncertain"
+
+
+def test_interrupt_stops_descendant_that_ignores_term(state):
+    code = """import subprocess, sys
+subprocess.run([sys.executable, "-I", "-c",
+    "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+    "print('ready', flush=True); time.sleep(8)"], check=True)
+"""
+    with pytest.raises(KeyboardInterrupt), run_fake(state, fake(code)) as child:
+        assert child.stdout is not None
+        ready, _, _ = select.select([child.stdout], [], [], 5)
+        assert ready and child.stdout.readline() == b"ready\n"
+        raise KeyboardInterrupt
+    assert child.poll() is not None
+    assert not group_exists(child.pid)
     assert state.snapshot()["task_status"] == "uncertain"
 
 

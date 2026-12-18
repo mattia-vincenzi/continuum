@@ -16,6 +16,8 @@ continuum doctor --auth
 continuum init
 continuum hooks codex --install
 continuum hooks claude --install
+continuum hooks codex --check
+continuum hooks claude --check
 continuum task "Finish the second parser and verify both fixtures"
 ```
 
@@ -24,6 +26,15 @@ when absent. For existing settings merge the two event lists manually, keeping
 other hooks. Review native trust prompts. Restart the native tools as needed.
 Remove just the added entries to disable capture. Moving the Python environment
 requires updating the commands. Never commit machine-specific settings.
+
+Use `continuum hooks PROVIDER --check` from anywhere in the worktree to
+compare its local file with this installation. Each event reports whether
+its expected synchronous Continuum command is present. Exit status 1
+indicates an absent, different or unreadable configuration. The check
+reads only the project hook file, without printing its contents or running
+a provider. To check native trust, use `continuum doctor --codex-hooks`
+for Codex and review the native UI for Claude. Use `continuum capture`
+after a turn to check delivery.
 
 4. Use one native CLI at a time. Check `continuum history` after a benign
    turn. Stop the agent and its children before handing off. Confirm the
@@ -68,10 +79,12 @@ revision and provider preference unchanged. Compare the prepared text
 again if the worktree or journal changed.
 
 For each provider, Continuum looks for an earlier prepared revision in the
-current task. Its exact text must appear in that provider's captured prompt,
-optionally followed by a newline and more instructions. A matching later
-assistant event must also exist. Preparing a revision alone, editing the
-body, or an unanswered prompt cannot advance the reference.
+current task. It compares the captured prompt to the stored body, optionally
+followed by a newline and more instructions. For native hooks, the first
+display title may be absent, and a single Claude Code paste block can enclose
+the whole prompt. The revision line and the rest of the body must match
+exactly. A later assistant event must match the captured turn before the
+revision can become the reference for conversation updates.
 
 On return, the header identifies the previous revision and its local event
 number. Conversation excerpts start after that snapshot, including updates
@@ -138,7 +151,9 @@ you explicitly save again.
 Before pasting revision 3 into Claude, run `continuum verify claude 3`.
 Use the provider and number from your own prepared text. Exit code 0 means
 the latest prepared revision matches the local event watermark and Git
-metadata at check time. If verification fails, inspect changes and prepare
+metadata at check time. If the provider or revision differs, check
+`continuum status` for the latest prepared revision. If activity or Git
+metadata changed, inspect the worktree and capture status before preparing
 a fresh revision. Older revisions made before fingerprinting need regeneration.
 
 The comparison covers branch, HEAD, staged object IDs, status paths and
@@ -147,6 +162,23 @@ The local fingerprint stays out of the shared prompt. Touching a file can
 invalidate a revision. Ignored files, nested submodule contents and changes
 after verification are outside the guarantee. No file content comparison
 or clipboard inspection is performed. Git must be available for verification.
+
+## Retrieve the exact reviewed handoff
+
+After reviewing the printed context, copy the exact stored revision with
+`continuum export claude 3 --clipboard`. Use the target and revision shown
+in your prepared text. Continuum checks the same Git metadata and journal
+watermark as `verify` before replacing the system clipboard. Paste into the
+native CLI you opened in the same project and review again before sending.
+
+The option writes to the clipboard instead of generating `.continuum/HANDOFF.md`.
+Other apps and clipboard managers may retain the text. If copying is
+unavailable, run `export` without `--clipboard` for the private Markdown file.
+
+To print the exact verified UTF-8 prompt, use `continuum export claude 3 --stdout`.
+It writes only the stored body to standard output, with no added newline.
+Diagnostics and the usage warning go to standard error. This leaves the
+clipboard and Markdown file alone. Review before pasting or redirecting it.
 
 ## Recover a session or change an unavailable model
 
@@ -163,6 +195,13 @@ provider's preference in a single transaction. An error rolls both changes
 back. The command never retries a prompt or clears a paused task. Inspect
 unmatched prompts before using `continuum checkpoint "verified progress"
 --reviewed`. A process group still present blocks recovery.
+
+After review, a prompt with no paired reply stays visible in conversation
+excerpts as `prompt (no recorded reply)`. For an exact pasted handoff
+with no added instruction, the excerpt shows its revision marker. Use the
+checkpoint to record which changes you verified and set a fresh next step
+before preparing the handoff. If a reply arrives after preparation,
+verify and regenerate the revision before sharing it.
 
 The user identifies expiry or unavailability during normal use. In tests,
 `status` also suggests the matching command for a simulated pause. The
@@ -199,11 +238,19 @@ with project access as your user, including native agents, may read it.
   provides no account or spending information.
 
 SQLite v3 links a recorded prompt to a prepared revision if the target and
-entire exported text match. Append any additional instruction on a new line.
+exported body match. Native capture tolerates a missing display title and
+a Claude paste wrapper with identical hexadecimal IDs. Append any
+additional instruction on a new line.
 The journal retains the sanitized suffix and references the stored body.
 Edited or wrong-target handoff blocks are omitted from recent evidence.
 Status shows the last matching prompt, which does not prove model execution.
+Last observed reports model evidence for the latest recorded turn.
+When one hook omits the model, Continuum can use the other hook for that
+same turn. Model preferences still apply to future handoffs.
 Earlier exports remain intact without inferred delivery records.
+A capture that encounters a busy journal waits up to two seconds for the
+advisory lock. If the hook reports that the journal is busy, inspect capture
+and record verified progress in a checkpoint before switching.
 
 ## Checkpoints and reviewed recovery
 
@@ -245,7 +292,9 @@ continuum prepare claude --share --codex-usage
 The default is 80 percent used in either reported window or a finite spending
 cap. Override with 1–100. The menu's u action checks once online. Watch checks
 every five minutes and stops on a completely unknown result, denied ordinary
-usage or a reported spend block. A terminal bell is optional, depends on
+usage, a reported spend block or a recognized provider limit. The limit
+reason distinguishes a reported rate limit, depleted workspace credits and
+a reached workspace usage cap. A terminal bell is optional, depends on
 terminal preferences and only sounds on a new warning or switch suggestion.
 A positive individual spend amount triggers a billing reminder even below
 the threshold. This is a period total and may include other sessions.

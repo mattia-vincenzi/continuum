@@ -83,12 +83,21 @@ Use advisory POSIX flock per resolved Git worktree root + process supervision; d
 ## Implemented internal supervision boundary
 
 The supervisor takes a nonblocking advisory lock on the worktree directory.
-The short SQLite writer lock uses .continuum so hooks can still write.
+The SQLite writer lock uses .continuum so hooks can write during a supervised
+session. Capture retries contention on that lock for up to two seconds and
+acknowledges the event after its transaction commits. Management commands
+still acquire the advisory locks without waiting. Reopening schema v3 skips
+schema and seed writes. Older supported schemas still migrate on initialize.
 A new session leader waits for one byte on stdin before exec. SQLite
 records the process group, requested model and sanitized input first.
 EOF before authorization aborts startup. Only the live supervisor may
-signal its own group while the leader remains unreaped. Recovery probes
-group existence without sending a termination signal to a persisted PID.
+signal its own group while the leader remains unreaped. On interruption,
+it sends SIGTERM, gives the group a brief grace period and sends SIGKILL
+before reaping the leader. A child that ignores SIGTERM can otherwise
+outlive a leader that exits first. Recovery probes group existence without
+sending a termination signal to a persisted PID.
+If the group probe is denied, recovery blocks until a later probe confirms
+the group is absent.
 An interrupted run stays uncertain until explicit review. SQLite v3 stores
 run and checkpoint events plus state keys without changing table layouts.
 
@@ -102,6 +111,10 @@ The digest stays in SQLite. Metadata is a best-effort change detector.
 
 Manual recovery records the request, optional replacement preference and
 revision under one transaction. A paused or uncertain turn never replays.
+Prompt excerpts retain a missing-reply label after a reviewed checkpoint.
+It reflects the native turn IDs in the journal and makes no claim about
+whether a tool ran. A late reply advances the watermark and invalidates
+any prior prepared revision.
 Explicit Markdown export holds both locks while verifying freshness and
 writing a private temporary file. Flush and fsync precede same-directory
 replacement. SQLite remains authoritative if the file disappears or the
@@ -124,6 +137,16 @@ task. Require a handoff_prompts link and a later assistant event matching
 the prompt's provider, native ID and turn. This is local evidence only.
 A replay of an older revision cannot move the watermark backwards.
 
+For native hook capture, compare the same destination and stored body from
+the revision line onward even if the display title was dropped. Accept a
+single Claude Code paste wrapper with identical hexadecimal opening and
+closing IDs.
+Keep the same exact body check and redact any appended instructions.
+When a prompt starts with a Claude paste wrapper and a Continuum header
+but fails the wrapper check, journal an omission marker. Exclude omission
+markers from handoff excerpts and keep any paired reply eligible.
+Managed input staging continues to use the full prepared body.
+
 Apply the watermark to each event and the task boundary to its originating
 prompt. A late reply to a current-task prompt is eligible even when that
 prompt predates the watermark. Exclude turns linked to a previous task's
@@ -138,6 +161,11 @@ counts incomplete or reversed captures for each provider in the current
 task. A reviewed checkpoint updates recovery state while preserving the
 original capture evidence. The report reads neither message bodies nor
 native transcripts.
+
+The status view can retain a model observed on the other hook for the
+same provider, session and turn when one hook omits it. The original
+event metadata is preserved. An observation from a different turn
+cannot fill in an unknown model.
 
 ## Internal fallback simulation
 
