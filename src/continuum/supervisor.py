@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -78,10 +79,34 @@ class StartupRejected(ValueError):
     """Policy refused the connection before opening any thread."""
 
 
+@dataclass(frozen=True)
+class JoinedTurn:
+    provider: str
+    native: str
+    turn: str
+    requested_model: str
+    observed_model: str
+    stopped_event: int
+
+
+@dataclass
+class SupervisedRun:
+    process: subprocess.Popen[bytes]
+    joined: JoinedTurn | None = None
+
+
 @contextmanager
 def supervised(
     state: Store, argv: list[str], *, provider: str, prompt: str
 ) -> Iterator[subprocess.Popen[bytes]]:
+    with supervised_run(state, argv, provider=provider, prompt=prompt) as run:
+        yield run.process
+
+
+@contextmanager
+def supervised_run(
+    state: Store, argv: list[str], *, provider: str, prompt: str
+) -> Iterator[SupervisedRun]:
     """Internal transport primitive. Callers must verify policy before entering."""
     if not argv or not Path(argv[0]).is_absolute():
         raise ValueError("Expected an absolute executable path.")
@@ -96,14 +121,16 @@ def supervised(
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
+        assert process.stdin is not None and process.stdout is not None
         try:
-            with process:
-                assert process.stdin is not None
+            # Popen.__exit__ waits indefinitely if group termination fails.
+            with process.stdout, process.stdin:
                 try:
                     state.begin_run(process.pid, provider, prompt)
                     process.stdin.write(b"1")
                     process.stdin.flush()
-                    yield process
+                    run = SupervisedRun(process)
+                    yield run
                     if process.poll() != 0:
                         raise ValueError("Process did not finish successfully. Inspect work.")
                 finally:
@@ -111,4 +138,4 @@ def supervised(
         except StartupRejected:
             state.reject_run(process.pid)
             raise
-        state.end_run(process.pid, provider)
+        run.joined = state.end_run(process.pid, provider)

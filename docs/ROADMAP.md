@@ -22,10 +22,11 @@ Obtain explicit consent before any further live prompt.
 - [x] Retry brief journal contention during event capture and preserve idempotent recording.
 
 ## M2 — first real adapter
-- [ ] Implement adapter contract, fixtures and fake runner.
+- [x] Implement the internal single-turn adapter contract, fixtures and fake runner. Interactive capabilities remain open below.
 - [ ] Codex structured session with permissions, model selection, streaming and verified resume.
 - [ ] Claude equivalent; separate transport and capability discovery.
-- [ ] Add actual start/resume commands and interactive prompt loop. Never mislabel preferences as active model.
+- [x] Local start, resume and switch commands with atomic task and model preferences and a manual TTY loop.
+- [ ] Managed interactive launch and prompt loop after ADR 001 gates.
 
 - [x] Normalize simulated Codex completion notifications with hook deduplication.
 - [x] Preserve final-answer evidence when later simulated Codex messages arrive.
@@ -42,12 +43,16 @@ Obtain explicit consent before any further live prompt.
 - [ ] Verify native expiry signals, real interruption and crash behavior.
 
 - [x] Save user checkpoints with Git evidence and reviewed recovery.
+- [x] Retain bounded, sanitized staged input after reviewed supervised recovery when capture is missing.
 
 - [x] Check revision, event watermark, staged changes and dirty file metadata before transfer.
 
 ## M4 — switch and quota
 - [x] Verify manual Codex → Claude → Codex on a dirty worktree with a confirmed Codex model change.
+- [x] Add opt-in Claude StopFailure capture and Codex terminal diagnostics with simulated failures and no replay.
 - [ ] Verified quota classifier; bounded fallback; both unavailable pauses.
+- [x] Preserve a simulated routing pause when a late reply arrives from either provider.
+- [x] Keep active pause guidance and known reset time visible through unrelated activity.
 - [x] Display recognized Codex limit reasons in read-only monitoring and pause polling, with fixture coverage.
 - [x] Generate bounded conversation updates per destination from matched local turns.
 - [x] Preview a destination without saving a revision or changing preferences.
@@ -68,6 +73,7 @@ Obtain explicit consent before any further live prompt.
 ## M5 — personal release
 - [x] Verify isolated uv tool installation and separate nested Git projects on macOS (A01 and A03).
 - [x] Record acceptance evidence and outstanding live checks in MVP.md.
+- [x] Publish the local [manual acceptance checklist](MANUAL_TESTS.md) for both platforms.
 - [ ] A01–A18 in MVP.md and document A19 verification status.
 - [x] Install the user-level command on Mattia's Mac and verify it in a disposable repository.
 - [ ] Fix remaining native acceptance blockers. Tested versions and limitations are documented in INSTALLATION.md and MVP.md.
@@ -82,8 +88,6 @@ Other providers, Windows, MCP, plugins. Not part of MVP.
 
 ## Final post-MVP milestone — Linux
 
-- [ ] Prepare a Linux release after the macOS MVP. Validate installation with
-  uv and Python 3.12+, project hooks for Codex CLI and Claude Code, bidirectional
-  handoff, private state and process recovery on Linux. Verify the terminal-only
-  export workflow and document supported distributions and architectures,
-  clipboard behavior and installation steps.
+- [x] Prepare portable installation checks for private permissions, host identification, terminal exports and Linux clipboard refusal.
+- [x] Build and verify the Linux preview wheel on Ubuntu 26.04.1 LTS ARM64. Validate local hooks, private files, recovery, terminal exports, both CLI binaries and simulated bidirectional handoffs.
+- [ ] Validate native authenticated delivery and manual coding roundtrip on Linux after user trust. See [manual tests](MANUAL_TESTS.md). No coverage claim for other Linux targets.

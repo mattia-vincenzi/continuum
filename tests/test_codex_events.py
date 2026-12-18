@@ -89,3 +89,32 @@ def test_no_false_success(state, lines):
         consume(state, lines)
     assert state.snapshot()["task_status"] == "uncertain"
     assert state.history()[0][2] == "prompt"
+
+
+@pytest.mark.parametrize(
+    ("code", "status", "expected"),
+    [
+        ("usageLimitExceeded", "failed", "USAGE_LIMIT"),
+        ("rateLimitExceeded", "failed", "RATE_LIMIT"),
+        ("modelNotFound", "failed", "INVALID_MODEL"),
+        ("unauthorized", "failed", "AUTH"),
+        ("inferenceHookDenied", "failed", "PERMISSION"),
+        ("tooManyDenials", "failed", "PERMISSION"),
+        ("contextWindowExceeded", "failed", "CONTEXT"),
+        ("usageLimitExceeded", "interrupted", "INTERRUPTED"),
+        ("usageLimitExceeded", "completed", "UNKNOWN"),
+        ("apiKeySpendLimitExceeded", "failed", "UNKNOWN"),
+        ({"httpConnectionFailed": {"httpStatusCode": 429}}, "failed", "UNKNOWN"),
+        (None, "failed", "UNKNOWN"),
+    ],
+)
+def test_terminal_problem(state, code, status, expected):
+    from continuum.codex_events import CodexTurnError
+
+    error = {"message": "usageLimitExceeded token=private", "codexErrorInfo": code}
+    failed = packet("turn/completed", turn=dict(id="turn", status=status, items=[], error=error))
+    with pytest.raises(CodexTurnError) as caught:
+        consume(state, [message(), failed])
+    assert caught.value.problem.name == expected
+    assert "private" not in str(caught.value) + str(state.history())
+    assert state.snapshot()["task_status"] == "uncertain"

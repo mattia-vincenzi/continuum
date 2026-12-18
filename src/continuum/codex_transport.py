@@ -9,11 +9,11 @@ from collections.abc import Iterator
 from contextlib import suppress
 from typing import Any
 
-from continuum.codex_events import consume_turn, identifier
+from continuum.codex_events import CodexTurnError, consume_turn, identifier
 from continuum.codex_probe import parse_usage
 from continuum.context import checkpoint
 from continuum.store import Store
-from continuum.supervisor import StartupRejected, supervised
+from continuum.supervisor import JoinedTurn, StartupRejected, supervised_run
 
 _MAX = 1024 * 1024
 
@@ -181,6 +181,8 @@ class TurnStream:
             packet = self.read()
             if "id" in packet:
                 raise ValueError("Unexpected response or approval required. Review natively.")
+            if packet.get("method") in ("account/updated", "account/rateLimits/updated", "error"):
+                raise ValueError("Codex account or runtime changed. Review before retrying.")
             yield json.dumps(packet, ensure_ascii=False).encode()
 
     def interrupt(self, thread: str, turn: str) -> None:
@@ -199,13 +201,16 @@ class TurnStream:
                     return
 
 
-def exchange_turn(state: Store, argv: list[str], *, prompt: str, timeout: float = 120) -> None:
+def exchange_turn(
+    state: Store, argv: list[str], *, prompt: str, timeout: float = 120
+) -> JoinedTurn:
     """Fixture runner only. One immutable input for staging and dispatch, no resume."""
     cwd = str(state.root)
     before = checkpoint(state.root)
     if before == "Git status unknown":
         raise ValueError("Cannot verify worktree.")
-    with supervised(state, argv, provider="codex", prompt=prompt) as process:
+    with supervised_run(state, argv, provider="codex", prompt=prompt) as run:
+        process = run.process
         rpc = TurnStream(process, timeout)
         try:
             rpc.initialize(cwd)
@@ -232,6 +237,9 @@ def exchange_turn(state: Store, argv: list[str], *, prompt: str, timeout: float 
         turn = rpc.start(thread, prompt)
         try:
             consume_turn(state, rpc.events(), thread=thread, turn=turn, prompt=prompt, model=model)
+        except CodexTurnError:
+            # Matching terminal notification already received. Do not send a second interrupt.
+            raise
         except (Exception, KeyboardInterrupt):
             with suppress(OSError, ValueError):
                 rpc.interrupt(thread, turn)
@@ -239,3 +247,5 @@ def exchange_turn(state: Store, argv: list[str], *, prompt: str, timeout: float 
         assert process.stdin is not None
         process.stdin.close()
         process.wait(timeout=2)
+    assert run.joined is not None
+    return run.joined

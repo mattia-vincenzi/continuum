@@ -21,7 +21,7 @@ from continuum.adapters import Event
 from continuum.context import checkpoint, clean, render
 from continuum.projection import history_jsonl, save_history, save_markdown
 from continuum.routing import Report
-from continuum.supervisor import exclusive, group_exists
+from continuum.supervisor import JoinedTurn, exclusive, group_exists
 
 OMITTED_HANDOFF = "[Unmatched handoff omitted]"
 CAPTURE_LOCK_WAIT = 2.0
@@ -56,6 +56,15 @@ class Capture:
     prompts_without_reply: int
     replies_without_prompt: int
     replies_before_prompt: int
+
+
+@dataclass(frozen=True)
+class ProjectStatus:
+    data: dict[str, str]
+    last_action: str
+    last_prepared: str
+    pause: dict[str, str] | None
+    failure: str | None = None
 
 
 class Store:
@@ -187,15 +196,19 @@ class Store:
             self.require_idle(db)
             if "task_status" in values and self.unfinished(db):
                 values["task_status"] = "uncertain"
-            db.executemany(
-                "INSERT INTO state(key, value) VALUES (?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                values.items(),
-            )
-            db.execute(
-                "INSERT INTO events(timestamp,kind,payload) VALUES (?,?,?)",
-                (now(), kind, json.dumps(values, ensure_ascii=False)),
-            )
+            self._save_values(db, values, kind)
+
+    @staticmethod
+    def _save_values(db: sqlite3.Connection, values: dict[str, str], kind: str) -> None:
+        db.executemany(
+            "INSERT INTO state(key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            values.items(),
+        )
+        db.execute(
+            "INSERT INTO events(timestamp,kind,payload) VALUES (?,?,?)",
+            (now(), kind, json.dumps(values, ensure_ascii=False)),
+        )
 
     def set_provider(self, provider: str) -> None:
         if provider not in {"codex", "claude"}:
@@ -218,27 +231,92 @@ class Store:
         self.validate_model(provider, model)
         self._update({f"model_{provider}": model}, "model_preference_changed")
 
-    def set_task(self, objective: str) -> None:
+    @staticmethod
+    def _task_values(objective: str) -> dict[str, str]:
         if not objective.strip() or len(objective) > 8000:
             raise ValueError("Task must contain 1–8000 characters")
-        self._update(
-            {
-                "task": clean(objective),
-                "checkpoint_note": "",
-                "next_step": "Verify outstanding work.",
-                "task_status": "pending",
-            },
-            "task_saved",
-        )
+        return {
+            "task": clean(objective),
+            "checkpoint_note": "",
+            "next_step": "Verify outstanding work.",
+            "task_status": "pending",
+        }
+
+    def set_task(self, objective: str) -> None:
+        self._update(self._task_values(objective), "task_saved")
+
+    def session_revision(
+        self,
+        *,
+        provider: str | None,
+        model: str | None,
+        budget: int,
+        no_history: bool,
+        objective: str | None = None,
+        new_task: bool = False,
+    ) -> tuple[str, str]:
+        """Atomically select preferences and prepare a fresh manual session."""
+        with exclusive(self.root), self.writer() as db:
+            self.require_idle(db)
+            data = dict(db.execute("SELECT key,value FROM state"))
+            if self.unfinished(db) or data["task_status"] == "uncertain":
+                raise ValueError("Stop agents, inspect work and save a checkpoint with --reviewed.")
+            if objective is not None:
+                if data["task"] and not new_task:
+                    raise ValueError("Task already saved. Use resume or start with --new-task.")
+                self._save_values(db, self._task_values(objective), "task_saved")
+            elif not data["task"]:
+                raise ValueError("No task saved. Use continuum start first.")
+            target = data["preferred_provider"] if provider is None else provider
+            if target not in ("codex", "claude"):
+                raise ValueError("Provider must be codex or claude")
+            if target != data["preferred_provider"]:
+                self._save_values(db, {"preferred_provider": target}, "preference_changed")
+            if model is not None:
+                self.validate_model(target, model)
+                if model != data["model_" + target]:
+                    self._save_values(db, {"model_" + target: model}, "model_preference_changed")
+            body = self._handoff(db, target, budget, False, require_git=True, no_history=no_history)
+            return target, body
 
     def latest_revision(self) -> str:
-        with self.connect() as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] < 3:
-                return "Run continuum init to upgrade local state."
-            row = db.execute(
-                "SELECT target,revision FROM handoffs ORDER BY revision DESC LIMIT 1"
-            ).fetchone()
-            return f"{row[0]} · revision {row[1]}" if row else "none"
+        return self.status().last_prepared
+
+    def status(self) -> ProjectStatus:
+        """Read the entire panel at one journal watermark."""
+        with self.connect(read_only=True) as db:
+            db.execute("BEGIN")
+            data = dict(db.execute("SELECT key,value FROM state"))
+            latest = db.execute("SELECT kind FROM events ORDER BY id DESC LIMIT 1").fetchone()
+            prepared = "Run continuum init to upgrade local state."
+            if db.execute("PRAGMA user_version").fetchone()[0] >= 3:
+                row = db.execute(
+                    "SELECT target,revision FROM handoffs ORDER BY revision DESC LIMIT 1"
+                ).fetchone()
+                prepared = f"{row[0]} · revision {row[1]}" if row else "none"
+            pause = None
+            if data["task_status"] == "paused":
+                transition = db.execute(
+                    """SELECT kind,payload FROM events WHERE kind IN (
+                        'fallback_paused','fallback_reserved','recovery_prepared',
+                        'run_started','task_saved','checkpoint_reviewed','prompt'
+                    ) ORDER BY id DESC LIMIT 1"""
+                ).fetchone()
+                if transition and transition[0] == "fallback_paused":
+                    pause = json.loads(transition[1])
+            failure = db.execute("""
+                SELECT json_extract(payload,'$.text') FROM events
+                WHERE kind='failure' AND id > (
+                    SELECT coalesce(max(id),0) FROM events WHERE kind='checkpoint_reviewed'
+                ) ORDER BY id DESC LIMIT 1
+            """).fetchone()
+            return ProjectStatus(
+                data,
+                latest[0] if latest else "none",
+                prepared,
+                pause,
+                failure[0] if failure else None,
+            )
 
     def capture(self, providers: tuple[str, ...]) -> list[Capture]:
         with self.connect(read_only=True) as db:
@@ -270,6 +348,17 @@ class Store:
             capture = "no_revision"
         elif paired and paired[0] == latest:
             capture = "paired"
+        elif (
+            has_prompt
+            and db.execute(
+                """SELECT 1 FROM handoff_prompts link
+               JOIN native_events p ON p.event_id=link.event_id
+               JOIN native_events f ON f.provider=p.provider AND f.native=p.native
+                   AND f.turn=p.turn AND f.kind='failure' WHERE link.revision=? LIMIT 1""",
+                (latest,),
+            ).fetchone()
+        ):
+            capture = "failure_recorded"
         elif has_prompt:
             capture = "prompt_without_later_reply"
         else:
@@ -407,11 +496,15 @@ class Store:
                     "INSERT OR REPLACE INTO state(key,value) VALUES('last_handoff_prompt',?)",
                     (f"{event.provider} · revision {revision} · event {seq}",),
                 )
+            if event.kind == "failure":
+                db.execute("UPDATE state SET value='uncertain' WHERE key='task_status'")
+                return
             observed_model = event.model
             if observed_model == "unknown":
                 peer = db.execute(
                     """SELECT model FROM native_events
-                       WHERE provider=? AND native=? AND turn=? AND kind!=?""",
+                       WHERE provider=? AND native=? AND turn=?
+                       AND kind IN ('prompt','assistant') AND kind!=?""",
                     key,
                 ).fetchone()
                 if peer:
@@ -427,16 +520,23 @@ class Store:
                 )
             running = db.execute("SELECT 1 FROM state WHERE key='process_group'").fetchone()
             status = "uncertain" if running or self.unfinished(db) else "pending"
-            db.execute("UPDATE state SET value=? WHERE key='task_status'", (status,))
+            # A reply can arrive after a routing pause without starting new work.
+            db.execute(
+                """UPDATE state SET value=? WHERE key='task_status'
+                   AND (value!='paused' OR ?='prompt')""",
+                (status, event.kind),
+            )
 
     @staticmethod
     def unfinished(db: sqlite3.Connection) -> bool:
         return bool(
-            db.execute("""SELECT 1 FROM native_events p WHERE p.kind='prompt'
-            AND p.event_id > (SELECT coalesce(max(id),0) FROM events
-                              WHERE kind='checkpoint_reviewed')
-            AND NOT EXISTS (SELECT 1 FROM native_events a WHERE a.provider=p.provider
-            AND a.native=p.native AND a.turn=p.turn AND a.kind='assistant') LIMIT 1""").fetchone()
+            db.execute("""SELECT 1 FROM native_events p
+            WHERE p.event_id > (SELECT coalesce(max(id),0) FROM events
+                                WHERE kind='checkpoint_reviewed')
+            AND (p.kind='failure' OR (p.kind='prompt' AND NOT EXISTS (
+                 SELECT 1 FROM native_events a WHERE a.provider=p.provider
+                 AND a.native=p.native AND a.turn=p.turn AND a.kind='assistant'
+            ))) LIMIT 1""").fetchone()
         )
 
     def next_step(self, text: str) -> None:
@@ -580,10 +680,12 @@ class Store:
                 (now(),),
             )
 
-    def end_run(self, group: int, provider: str) -> None:
+    def end_run(self, group: int, provider: str) -> JoinedTurn:
         with self.writer() as db:
-            if not db.execute(
-                """SELECT 1 FROM native_events p JOIN native_events a
+            pair = db.execute(
+                """SELECT p.native, p.turn, json_extract(r.payload,'$.requested_model'),
+                    CASE WHEN a.model='unknown' THEN p.model ELSE a.model END
+                    FROM native_events p JOIN native_events a
                     ON a.provider=p.provider AND a.native=p.native AND a.turn=p.turn
                     JOIN events e ON p.event_id=e.id
                     JOIN events r ON r.id=(SELECT max(id) FROM events WHERE kind='run_started')
@@ -593,7 +695,8 @@ class Store:
                     AND json_extract(e.payload,'$.text')=json_extract(r.payload,'$.input')
                     AND a.event_id > p.event_id""",
                 (provider,),
-            ).fetchone():
+            ).fetchone()
+            if not pair:
                 raise ValueError("Missing recorded turn. Inspect work before recovery.")
             removed = db.execute(
                 "DELETE FROM state WHERE key='process_group' AND value=?", (str(group),)
@@ -602,13 +705,16 @@ class Store:
                 raise ValueError("Run identity changed. Inspect work.")
             status = "uncertain" if self.unfinished(db) else "pending"
             db.execute("UPDATE state SET value=? WHERE key='task_status'", (status,))
-            db.execute(
+            stopped = db.execute(
                 """INSERT INTO events(timestamp,kind,payload)
                 SELECT ?, 'run_stopped', json_object('provider',?,
                     'automatic',json_extract(payload,'$.automatic'))
                 FROM events WHERE kind='run_started' ORDER BY id DESC LIMIT 1""",
                 (now(), provider),
-            )
+            ).lastrowid
+            assert stopped is not None
+            native, turn, requested, observed = pair
+            return JoinedTurn(provider, native, turn, requested, observed, stopped)
 
     def save_checkpoint(self, note: str, *, reviewed: bool = False) -> None:
         if not note.strip() or len(note.encode()) > 1500:
@@ -705,6 +811,8 @@ class Store:
                    AND a.turn=p.turn AND a.kind='assistant'
                WHERE h.target=? AND h.watermark>=? AND p.provider=h.target
                    AND p.kind='prompt' AND p.event_id>h.watermark AND a.event_id>p.event_id
+                   AND NOT EXISTS (SELECT 1 FROM native_events f WHERE f.provider=p.provider
+                       AND f.native=p.native AND f.turn=p.turn AND f.kind='failure')
                ORDER BY h.watermark DESC,h.revision DESC LIMIT 1""",
             (provider, boundary),
         ).fetchone()
@@ -716,25 +824,51 @@ class Store:
     ) -> tuple[tuple[int, int] | None, list[tuple[str, str]]]:
         baseline = cls._baseline(db, provider, boundary)
         floor = baseline[1] if baseline else boundary
+        # A reviewed checkpoint only closes a run when it is the next lifecycle
+        # event. Completed and rejected runs never contribute staged input.
         # The task boundary applies to the prompt, the revision floor to each event.
-        # This preserves replies arriving after the snapshot for a same-task prompt.
         rows = db.execute(
-            """SELECT CASE WHEN n.kind='prompt' AND a.event_id IS NULL
-                           THEN 'prompt (no recorded reply)' ELSE e.kind END, e.payload
+            """WITH evidence AS (
+               SELECT e.id, CASE WHEN n.kind='prompt' AND a.event_id IS NULL
+                           THEN 'prompt (no recorded reply)' ELSE e.kind END AS kind, e.payload
                FROM events e
                JOIN native_events n ON n.event_id=e.id
                JOIN native_events p ON p.provider=n.provider AND p.native=n.native
                    AND p.turn=n.turn AND p.kind='prompt'
                LEFT JOIN native_events a ON a.provider=p.provider AND a.native=p.native
                    AND a.turn=p.turn AND a.kind='assistant'
+                   AND NOT EXISTS (SELECT 1 FROM native_events f WHERE f.provider=p.provider
+                       AND f.native=p.native AND f.turn=p.turn AND f.kind='failure')
                LEFT JOIN handoff_prompts link ON link.event_id=p.event_id
                LEFT JOIN handoffs h ON h.revision=link.revision
                WHERE e.id>? AND p.event_id>? AND (h.watermark IS NULL OR h.watermark>=?)
+                   AND n.kind IN ('prompt','assistant')
+                   AND (n.kind='prompt' OR a.event_id IS NOT NULL)
                    AND (n.kind!='prompt' OR json_extract(e.payload,'$.text') IS NOT ?)
                    AND (n.kind!='prompt' OR link.event_id IS NULL OR a.event_id IS NULL
                         OR instr(json_extract(e.payload,'$.text'),char(10))>0)
-               ORDER BY e.id DESC LIMIT 7""",
-            (floor, boundary, boundary, OMITTED_HANDOFF),
+               UNION ALL
+               SELECT run.id, 'staged input (delivery unverified)',
+                      json_object('provider',json_extract(run.payload,'$.provider'),
+                                  'text',json_extract(run.payload,'$.input'))
+               FROM events run
+               JOIN events review ON review.id=(
+                   SELECT id FROM events
+                   WHERE id>run.id AND kind IN
+                       ('run_started','run_stopped','run_not_sent','checkpoint_reviewed')
+                   ORDER BY id LIMIT 1
+               ) AND review.kind='checkpoint_reviewed'
+               WHERE run.id>? AND run.kind='run_started'
+                   AND json_extract(run.payload,'$.input') IS NOT ?
+                   AND NOT EXISTS (
+                       SELECT 1 FROM native_events n JOIN events e ON e.id=n.event_id
+                       WHERE n.event_id>run.id AND n.event_id<review.id AND n.kind='prompt'
+                           AND n.provider=json_extract(run.payload,'$.provider')
+                           AND json_extract(e.payload,'$.text')=json_extract(run.payload,'$.input')
+                   )
+               )
+               SELECT kind,payload FROM evidence ORDER BY id DESC LIMIT 7""",
+            (floor, boundary, boundary, OMITTED_HANDOFF, floor, OMITTED_HANDOFF),
         ).fetchall()
         return baseline, rows
 
@@ -754,6 +888,13 @@ class Store:
         data = dict(db.execute("SELECT key,value FROM state"))
         if self.unfinished(db):
             data["task_status"] = "uncertain"
+            if (
+                save
+                and db.execute("""SELECT 1 FROM events WHERE kind='failure' AND id >
+                (SELECT coalesce(max(id),0) FROM events WHERE kind='checkpoint_reviewed')
+                LIMIT 1""").fetchone()
+            ):
+                raise ValueError("Inspect native failure and save a checkpoint with --reviewed.")
             if save and not reviewed:
                 raise ValueError(
                     "Unmatched prompt. Stop agents and inspect work before using --reviewed."

@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -293,14 +294,22 @@ def test_guided_recovery_only_for_supported_pauses(state, reason):
             Availability.UNKNOWN,
             Availability.UNKNOWN,
             Failure(reason),
+            reset_at=datetime(2026, 12, 19, 12, tzinfo=UTC) if reason == "network" else None,
         ),
         authorized=False,
         verified_billing=False,
     )
     runner = CliRunner()
+    state.record(Event("codex", "old", "late", "assistant", "unknown", "late reply"))
+    state.next_step("Check previous work")
+    state.save_checkpoint("Inspected work")
+    before = state.path.read_bytes()
     status = runner.invoke(app, ["status"], env={"COLUMNS": "140", "NO_COLOR": "1"})
     assert status.exit_code == 0, status.output
+    assert state.path.read_bytes() == before
+    assert "Last action checkpoint" in " ".join(status.stdout.split())
     assert reason in status.stdout
+    assert ("2026-12-19T12:00:00+00:00" in status.stdout) == (reason == "network")
     assert ("recover claude" in status.stdout) == (reason != "network")
     assert ("--model MODEL_ID" in status.stdout) == (reason == "invalid model")
     if reason != "network":
@@ -308,7 +317,13 @@ def test_guided_recovery_only_for_supported_pauses(state, reason):
         assert result.exit_code == 0
         assert state.snapshot()["task_status"] == "paused"
         assert "Fix dates" in result.stdout
-        assert "recover claude" not in runner.invoke(app, ["status"]).stdout
+        state.next_step("Open fresh session")
+    else:
+        state.save_checkpoint("Connectivity restored", reviewed=True)
+    refreshed = runner.invoke(app, ["status"])
+    assert refreshed.exit_code == 0
+    assert "Simulated pause" not in refreshed.stdout
+    assert "recover claude" not in refreshed.stdout
 
 
 def test_status_read_only_before_migration(state):

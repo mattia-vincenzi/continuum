@@ -55,7 +55,8 @@ def test_simulated_turn_lock_and_hooks(state):
         state.record(Event("codex", "one", "turn", "assistant", "test", out.decode()))
         assert state.snapshot()["task_status"] == "uncertain"
     assert state.snapshot()["task_status"] == "pending"
-    assert "first done" in state.handoff("claude")
+    handoff = state.handoff("claude")
+    assert "first done" in handoff and "staged input" not in handoff
 
 
 def wait_gone(group):
@@ -81,7 +82,9 @@ subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(2)'],
     assert "checked descendants" in state.handoff("claude")
 
 
-def test_supervisor_crash(state):
+@pytest.mark.parametrize(("source", "target"), [("codex", "claude"), ("claude", "codex")])
+def test_supervisor_crash(state, source, target):
+    prompt = state.handoff(source)
     wrapper = """import os,sys
 from pathlib import Path
 from continuum.store import Store
@@ -89,11 +92,13 @@ from continuum.supervisor import supervised
 with supervised(Store(Path.cwd()), [sys.executable,'-I','-c',
         'import time,pathlib; pathlib.Path("partial.txt").write_text("one edit"); '
         'print(1,flush=True); time.sleep(1)'],
-        provider="codex", prompt="saved before crash token=private") as p:
+        provider=sys.argv[1], prompt=sys.argv[2]) as p:
     assert p.stdout.readline()
     os._exit(22)
 """
-    result = subprocess.run(fake(wrapper), timeout=5)
+    result = subprocess.run(
+        fake(wrapper) + [source, prompt + "\nsaved before crash token=private"], timeout=5
+    )
     assert result.returncode == 22
     reopened = Store(state.root)
     reopened.initialize()
@@ -106,12 +111,40 @@ with supervised(Store(Path.cwd()), [sys.executable,'-I','-c',
     wait_gone(int(data["process_group"]))
     with pytest.raises(ValueError, match="Interrupted"), run_fake(state, fake("pass")):
         pytest.fail()
+    with pytest.raises(ValueError, match="Interrupted"):
+        reopened.recover(target)
     assert CliRunner().invoke(app, ["checkpoint", "check"]).exit_code
     state.save_checkpoint("checked first file", reviewed=True)
-    handoff = reopened.handoff("claude")
+    handoff = reopened.recover(target)
     assert "checked first file" in handoff and "partial.txt" in handoff
+    assert f"{source} staged input (delivery unverified)" in handoff
+    assert "[Handoff revision 1," in handoff and "saved before crash [redacted]" in handoff
+    assert "token=private" not in handoff
+    assert handoff.count("Objective:") == 1
     assert Path("partial.txt").read_text() == "one edit"
     assert reopened.snapshot()["session_id"] == data["session_id"]
+    assert "saved before crash" not in reopened.preview(target, budget=12288, no_history=True)
+    reopened.record(Event(target, "new", "one", "prompt", "unknown", handoff))
+    reopened.record(Event(target, "new", "one", "assistant", "unknown", "checked partial edit"))
+    assert "saved before crash" not in reopened.handoff(target)
+    assert "saved before crash" in reopened.handoff(source)
+    reopened.set_task("New objective")
+    assert "saved before crash" not in reopened.handoff(source)
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_review_does_not_duplicate_captured_or_rejected_input(state, monkeypatch, recorded):
+    group = 4242
+    monkeypatch.setattr("continuum.store.group_exists", lambda _: False)
+    state.begin_run(group, "codex", "do first")
+    if recorded:
+        state.record(Event("codex", "one", "turn", "prompt", "unknown", "do first"))
+    else:
+        state.reject_run(group)
+    state.save_checkpoint("checked work", reviewed=True)
+    handoff = state.handoff("claude")
+    assert "staged input" not in handoff
+    assert handoff.count("do first") == int(recorded)
 
 
 def test_denied_group_probe_blocks_reviewed_checkpoint(state, monkeypatch):
@@ -139,6 +172,29 @@ def test_interrupt_stops_leader(state):
     assert p.poll() is not None
     assert not group_exists(p.pid)
     assert state.snapshot()["task_status"] == "uncertain"
+
+
+def test_denied_termination_preserves_recovery_fence(state, monkeypatch):
+    def deny(group, sig):
+        raise PermissionError
+
+    with monkeypatch.context() as patch:
+        patch.setattr("continuum.supervisor.os.killpg", deny)
+        with (
+            pytest.raises(PermissionError),
+            run_fake(state, fake("import time;time.sleep(5)")) as p,
+        ):
+            raise KeyboardInterrupt
+    try:
+        assert p.poll() is None
+        assert state.snapshot()["process_group"] == str(p.pid)
+        with pytest.raises(ValueError, match="still present"):
+            state.save_checkpoint("premature", reviewed=True)
+    finally:
+        p.kill()
+        p.wait(timeout=2)
+    state.save_checkpoint("checked after exit", reviewed=True)
+    assert state.snapshot()["task_status"] == "pending"
 
 
 def test_interrupt_stops_descendant_that_ignores_term(state):

@@ -26,9 +26,14 @@ def test_precedence_and_no_creation(project, monkeypatch):
     global_file = project.parent / ".config/continuum/config.toml"
     global_file.parent.mkdir(parents=True)
     global_file.write_text("warn_at = 55\nbudget = 4096")
+    global_file.chmod(0o660)
+    with pytest.raises(ValueError, match="owner-controlled"):
+        load(project)
+    global_file.chmod(0o600)
     assert load(project) == Settings(55, 4096)
     runner.invoke(cli.app, ["task", "x" * 4000])
     (project / ".continuum/config.toml").write_text("warn_at = 70")
+    (project / ".continuum/config.toml").chmod(0o600)
     assert load(project) == Settings(70, 4096)
     monkeypatch.setattr(cli, "probe", AsyncMock(return_value=Usage(primary=75)))
     assert "switching" in runner.invoke(cli.app, ["usage"]).stdout
@@ -45,6 +50,7 @@ def test_precedence_and_no_creation(project, monkeypatch):
 def test_bad_config(project, value):
     (project / ".continuum").mkdir()
     (project / ".continuum/config.toml").write_text(value)
+    (project / ".continuum/config.toml").chmod(0o600)
     out = CliRunner().invoke(cli.app, ["config"])
     assert out.exit_code == 1 and "secret" not in out.output
 

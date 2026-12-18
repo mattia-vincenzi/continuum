@@ -3,10 +3,13 @@
 import argparse
 import json
 import os
+import platform
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 
@@ -19,7 +22,8 @@ def check_handoffs(binary: Path, repo: Path) -> None:
         )
 
     def exported(provider: str, revision: int) -> str:
-        body = run("prepare", provider, "--share").stdout.removesuffix(b"\n")
+        args = ("resume",) if revision == 1 else ("switch", provider)
+        body = run(*args, "--share").stdout.removesuffix(b"\n")
         result = run("export", provider, str(revision), "--stdout")
         assert result.stdout == body
         assert b"may consume credits" in result.stderr
@@ -51,14 +55,19 @@ def check_handoffs(binary: Path, repo: Path) -> None:
             assert json.loads(result.stdout) == {}
 
     for provider in ("codex", "claude"):
-        run("hooks", provider, "--install")
-        run("hooks", provider, "--check")
+        extra = ["--failures"] if provider == "claude" else []
+        run("hooks", provider, "--install", *extra)
+        run("hooks", provider, "--check", *extra)
         run("model", provider, f"simulated-{provider}-preference")
 
     session = re.search(rb"\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b", run("status").stdout)
     assert session is not None
     initial = exported("codex", 1)
     assert "requested model simulated-codex-preference" in initial
+    if sys.platform == "linux":
+        clipboard = run("export", "codex", "1", "--clipboard", ok=False)
+        assert clipboard.returncode == 1 and not clipboard.stdout
+        assert b"requires macOS" in clipboard.stderr
     first = repo / "first-fixture.txt"
     first.write_text("first draft", encoding="utf-8")
     turn("codex", "simulated-codex-first", initial, "First fixture drafted.")
@@ -110,7 +119,13 @@ def check_handoffs(binary: Path, repo: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python", default=">=3.12", help="Python request passed to uv.")
+    parser.add_argument("--wheel", type=Path, help="Test a locally built Continuum wheel.")
     args = parser.parse_args()
+    package = "."
+    if args.wheel:
+        if not args.wheel.is_file() or not args.wheel.match("continuum_local-*.whl"):
+            parser.error("Expected a local continuum_local wheel file.")
+        package = str(args.wheel.resolve())
     with tempfile.TemporaryDirectory(prefix="continuum-install-") as directory:
         root = Path(directory).resolve()
         binary = root / "bin" / "continuum"
@@ -122,7 +137,7 @@ def main() -> None:
             UV_TOOL_BIN_DIR=str(binary.parent),
         )
         subprocess.run(
-            ["uv", "tool", "install", "--no-config", "--python", args.python, "."],
+            ["uv", "tool", "install", "--no-config", "--python", args.python, package],
             cwd=Path(__file__).resolve().parents[1],
             env=env,
             check=True,
@@ -136,9 +151,21 @@ def main() -> None:
             for file in ("AGENTS.md", "CLAUDE.md"):
                 (repo / file).write_text(name)
             subprocess.run([binary, "init"], cwd=nested, check=True)
-            assert (repo / ".continuum/state.db").is_file()
+            private = repo / ".continuum"
+            database = private / "state.db"
+            assert database.is_file()
+            for path, permissions in ((private, 0o700), (database, 0o600)):
+                assert not path.is_symlink()
+                assert path.stat().st_uid == os.getuid()
+                assert path.stat().st_mode & 0o777 == permissions
             assert not (nested / ".continuum").exists()
-            subprocess.run([binary, "task", f"Task for {name}"], cwd=nested, check=True)
+            if name == "beta":
+                first = subprocess.check_output(
+                    [binary, "start", "Task for beta", "--share"], cwd=nested
+                )
+                assert b"Objective: Task for beta" in first
+            else:
+                subprocess.run([binary, "task", f"Task for {name}"], cwd=nested, check=True)
         check_handoffs(binary, root / "alpha")
         for name, other in (("alpha", "beta"), ("beta", "alpha")):
             repo = root / name
@@ -146,7 +173,12 @@ def main() -> None:
             assert f"Task for {name}" in body and f"Task for {other}" not in body
             for file in ("AGENTS.md", "CLAUDE.md"):
                 assert (repo / file).read_text() == name
-        print("Isolated installation and two independent Git projects verified.")
+        system = platform.system()
+        if sys.platform == "linux":
+            with suppress(OSError):
+                system = platform.freedesktop_os_release().get("PRETTY_NAME", system)
+        print(f"Verified on {system} {platform.machine()} with kernel {platform.release()}.")
+        print("Isolated installation, private state and two independent Git projects verified.")
         print("Simulated native hooks, verified prompt exports and round-trip handoffs passed.")
 
 

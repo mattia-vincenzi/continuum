@@ -1,6 +1,6 @@
-# Installation — macOS personal MVP
+# Installation — macOS and Linux preview
 
-Prerequisites: macOS, terminal, Git, Python 3.12+ (uv can manage it), uv, official Codex CLI and Claude Code installed and authenticated separately. Follow their official installation guides. Do not paste credentials into Continuum. Apple Silicon is the initial target; Intel test later.
+Prerequisites: macOS or Linux, terminal, Git, Python 3.12+ (uv can manage it), uv, official Codex CLI and Claude Code installed and authenticated separately. Follow their official installation guides. Do not paste credentials into Continuum. Apple Silicon is the initial target; Intel test later.
 
 If Homebrew is already installed: `brew install uv`. Otherwise see https://docs.astral.sh/uv/getting-started/installation/.
 
@@ -55,3 +55,35 @@ Use `--python 3.12` to test the minimum supported minor version. A missing
 interpreter is downloaded into the temporary test directory.
 Keep the Python constraint quoted. On the first Mac test uv selected Python
 3.11 without this constraint.
+
+## Linux preview
+
+Verified on Ubuntu 26.04.1 LTS aarch64, kernel 7.0.0-48-generic, in a
+temporary Multipass VM with Git 2.53.0, uv 0.11.14 and CPython 3.12.13.
+The full local suite and isolated wheel installation passed, including
+process recovery and simulated capture. Native Codex 0.178.0 and Claude
+Code 2.1.353 binaries started for version checks. Native authenticated
+turns remain unverified. Other distributions and x86_64 need separate
+validation.
+
+Use a local filesystem with POSIX locks. From the checkout, install
+with `uv tool install --python 3.12 .` or install the locally built wheel
+with `uv tool install --python 3.12 dist/continuum_local-0.1.0.dev0-py3-none-any.whl`.
+Run `continuum doctor` and follow the [manual checklist](MANUAL_TESTS.md).
+On systems with umask 0002, ensure any manually created config and
+hook files are owner-controlled. Continuum refuses group-writable files.
+For development, reproduce the checks with the following commands.
+
+```bash
+uv sync --locked --python 3.12
+.venv/bin/pytest -xq
+uv build --wheel
+.venv/bin/python scripts/check_install.py --python 3.12 --wheel dist/continuum_local-0.1.0.dev0-py3-none-any.whl
+```
+
+The installer check reports the distribution when available, architecture
+and kernel. It verifies owner-only state (0700 directory and 0600 database),
+both simulated hook pairs and exact UTF-8 output. On Linux it also checks
+that `--clipboard` fails without printing the prompt. Use
+`continuum export claude 1 --stdout` with the current provider and revision
+for terminal transfer. No desktop or clipboard service is required.

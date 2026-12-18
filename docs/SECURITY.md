@@ -11,3 +11,8 @@
 - Clipboard export is explicit and uses the verified, bounded handoff body. The system clipboard is outside the private journal and may be read or retained by other apps.
 - Export to stdout is explicit and verified. Terminal logs and redirected files may retain the shared text.
 - Avoid excessive polling; persist reset timestamps when available. Rate limits remain respected; do not repeatedly force probes with model calls.
+
+The optional Claude failure hook keeps a fixed diagnostic label and
+correlation IDs. Raw error details and rendered failure messages are
+discarded. Failure reports cannot grant approval or trigger fallback.
+Check native billing and the working tree before reviewed recovery.

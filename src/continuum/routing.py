@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from continuum.store import Store
+    from continuum.supervisor import JoinedTurn
 
 
 class Availability(StrEnum):
@@ -92,7 +93,7 @@ class Report:
 def simulate_fallback(
     state: Store,
     report: Report,
-    dispatch: Callable[[str, str], None],
+    dispatch: Callable[[str, str], JoinedTurn | None],
     *,
     authorized: bool = False,
     verified_billing: bool = False,

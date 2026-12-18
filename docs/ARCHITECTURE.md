@@ -18,7 +18,18 @@ Python 3.12+, Typer, Rich, SQLite stdlib, TOML read with tomllib, Git via argv; 
 [ADR 001](ADR-001.md) records the native interactive workflow, the capability
 matrix and the conditions for enabling managed transports.
 
-Adapter contract (design, not yet implemented):
+The internal `TurnAdapter` protocol in `runner.py` covers one supervised
+turn. `FixtureRunner` selects the provider transport and starts a trusted
+Python fixture under the current interpreter. It has no public CLI entry
+point. Both transports return a `JoinedTurn` only after process-group
+shutdown and a committed prompt/reply pair. The transaction that records
+`run_stopped` supplies its event ID, native session and turn IDs, requested
+model and observed model (possibly unknown). Routing can use that ID even
+if another hook writes before control returns. A newer event invalidates
+the report. Codex account changes, limit updates and runtime errors during
+streaming trigger an interruption and require review.
+
+The full interactive adapter still needs these capabilities:
 - probe() -> installed/version/capabilities/auth_mode (unknown allowed)
 - open(project, model, effort, native_session_id?, handoff?) -> run
 - send_prompt(run, text) -> async stream of normalized events
@@ -96,8 +107,9 @@ it sends SIGTERM, gives the group a brief grace period and sends SIGKILL
 before reaping the leader. A child that ignores SIGTERM can otherwise
 outlive a leader that exits first. Recovery probes group existence without
 sending a termination signal to a persisted PID.
-If the group probe is denied, recovery blocks until a later probe confirms
-the group is absent.
+If termination fails, the supervisor closes its pipes without waiting
+indefinitely. The recorded group blocks another launch. If the group probe
+is denied, recovery blocks until a later probe confirms the group is absent.
 An interrupted run stays uncertain until explicit review. SQLite v3 stores
 run and checkpoint events plus state keys without changing table layouts.
 
@@ -115,6 +127,11 @@ Prompt excerpts retain a missing-reply label after a reviewed checkpoint.
 It reflects the native turn IDs in the journal and makes no claim about
 whether a tool ran. A late reply advances the watermark and invalidates
 any prior prepared revision.
+When the first closing event for a staged run is a reviewed checkpoint,
+its sanitized input is eligible as an excerpt if no matching prompt was
+captured before review. The label reports unverified delivery. Stopped
+and rejected runs contribute no staging excerpt. Prepared bodies remain
+compact revision references with any sanitized suffix.
 Explicit Markdown export holds both locks while verifying freshness and
 writing a private temporary file. Flush and fsync precede same-directory
 replacement. SQLite remains authoritative if the file disappears or the
@@ -151,6 +168,8 @@ Apply the watermark to each event and the task boundary to its originating
 prompt. A late reply to a current-task prompt is eligible even when that
 prompt predates the watermark. Exclude turns linked to a previous task's
 revision and skip redundant handoff markers without appended instructions.
+Reviewed staged input uses its original event ID for both boundaries
+and shares the conversation excerpt budget.
 Read a seventh row to signal omitted older excerpts. Reduced transfers skip
 the query. The revision is a snapshot boundary, not a guarantee that every
 older message was included or understood. No native session is resumed.
@@ -172,7 +191,13 @@ cannot fill in an unknown model.
 The caller supplies a typed report tied to the last joined source event.
 Under both locks, Store checks source identity and the event watermark.
 It writes either a pause reason or a reservation and handoff revision in
-one transaction. Task state stays paused until supervised startup.
+one transaction. Assistant replies are still recorded and advance the
+journal watermark during a pause. A reply alone leaves the task paused.
+Supervised startup, a fresh prompt or explicit task review can update
+that state.
+The status panel uses one read-only SQLite transaction for task state,
+last action, revision and any active pause. A later recovery, reservation,
+run, task, reviewed checkpoint or prompt supersedes prior guidance.
 The destination revalidates the revision, Git status and journal before
 dispatch. A joined automatic run carries a marker that blocks a second hop.
 A pre-thread refusal pauses the task. Ambiguous execution requires review.
@@ -180,3 +205,18 @@ A pre-thread refusal pauses the task. Ambiguous execution requires review.
 Only test fixtures supply billing, availability and consent signals.
 There is no production quota classifier. A failed or interrupted turn
 cannot trigger this path. Unmanaged native CLIs remain outside supervision.
+
+## Manual session transaction and failure evidence
+
+The local start, resume and switch commands run under the worktree and
+journal locks. They save task and preference changes with the handoff in
+one transaction. Git inspection failure rolls back the transaction.
+Only an explicit new task creates a new history boundary. No native session
+ID is reused by these commands.
+
+Optional Claude StopFailure capture uses the existing native event key
+with kind failure. Unreviewed failures keep the task uncertain even if
+a conflicting Stop arrives. A failed turn cannot establish a delta baseline.
+Failure diagnostics and conflicting replies stay out of shared excerpts.
+The supervised Codex fixture raises a typed error for a matching terminal
+failure and keeps the uncertainty fence. Neither signal authorizes routing.

@@ -7,11 +7,13 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from test_codex_transport import simulate
+from test_codex_transport import SERVER, simulate
 
+from continuum.adapters import Event
 from continuum.claude_transport import simulate_turn
 from continuum.routing import Availability as A
 from continuum.routing import Failure, Report, simulate_fallback
+from continuum.runner import FixtureRunner
 from continuum.store import Store
 from continuum.supervisor import StartupRejected
 
@@ -136,8 +138,6 @@ def test_bidirectional(state):
 
 
 def test_reused_session(state, monkeypatch):
-    from continuum.adapters import Event
-
     monkeypatch.setattr("continuum.claude_transport.uuid.uuid4", lambda: "old")
     for kind in ("prompt", "assistant"):
         state.record(Event("claude", "old", "first", kind, "unknown", "previous"))
@@ -162,34 +162,51 @@ def test_exclusion_required(state):
 @pytest.mark.parametrize("source,target", [("codex", "claude"), ("claude", "codex")])
 def test_one_fallback(state, source, target):
     logical = state.snapshot()["session_id"]
+    mode = "success" if source == "codex" else "fallback"
+    runner = FixtureRunner(
+        state, f"import sys; sys.argv.append({mode!r})\n" + SERVER, "mode='ok'\n" + FIXTURE
+    )
+    first = runner(source, "do first")
+    assert first.stopped_event == state.history(1)[0][0]
+    assert first.provider == source
+    assert first.requested_model == state.snapshot()["model_" + source]
+    assert first.observed_model == ("chosen" if source == "codex" else "unknown")
+    joined = []
 
     def dispatch(provider, prompt):
         assert "process_group" not in state.snapshot()
         if provider == "claude":
             assert "saved" in prompt
-            run(state, "ok", prompt)
-        else:
-            simulate(state, "fallback", prompt)
-
-    if source == "codex":
-        simulate(state, "success")
-    else:
-        run(state, "ok")
-
-    def report(provider):
-        return Report(state.history(1)[0][0], provider, A.EXHAUSTED, A.AVAILABLE)
+        joined.append(runner(provider, prompt))
 
     gates = dict(authorized=True, verified_billing=True)
-    original = report(source)
+    original = Report(first.stopped_event, source, A.EXHAUSTED, A.AVAILABLE)
     assert simulate_fallback(state, original, dispatch, **gates) == target
     state = Store(state.root)
     assert state.snapshot()["session_id"] == logical
     assert target in state.snapshot()["last_handoff_prompt"]
     with pytest.raises(ValueError, match="Stale"):
         simulate_fallback(state, original, dispatch, **gates)
-    assert simulate_fallback(state, report(target), dispatch, **gates) is None
+    (second,) = joined
+    assert second.provider == target
+    assert second.native != first.native and second.turn
+    assert second.stopped_event > first.stopped_event
+    followup = Report(second.stopped_event, target, A.EXHAUSTED, A.AVAILABLE)
+    assert simulate_fallback(state, followup, dispatch, **gates) is None
     assert "switch already attempted" in state.history(1)[0][3]
     assert len([e for e in state.history() if e[2] == "run_started"]) == 2
+
+
+@pytest.mark.parametrize(
+    "provider,timeout,prompt",
+    [("unknown", 1, "task"), ("codex", 0, "task"), ("claude", 1, " "), ("claude", 1, "task")],
+)
+def test_invalid_fixture_never_starts(state, provider, timeout, prompt):
+    previous = state.history()
+    runner = FixtureRunner(state, "raise AssertionError()", "", timeout)
+    with pytest.raises(ValueError, match="fixture"):
+        runner(provider, prompt)
+    assert state.history() == previous
 
 
 @pytest.mark.parametrize("failure", [None, *Failure])
@@ -218,6 +235,19 @@ def test_pause(state, failure):
     assert payload["reset_at"] == "unknown"
 
 
+def test_joined_turn_cannot_route_a_newer_run_of_same_provider(state):
+    runner = FixtureRunner(state, "", "mode='ok'\n" + FIXTURE)
+    earlier = runner("claude", "first")
+    later = runner("claude", "second")
+    assert earlier.native != later.native
+    assert earlier.stopped_event < later.stopped_event
+    report = Report(earlier.stopped_event, earlier.provider, A.EXHAUSTED, A.AVAILABLE)
+    with pytest.raises(ValueError, match="Stale"):
+        simulate_fallback(state, report, runner, authorized=True, verified_billing=True)
+    assert state.history(1)[0][0] == later.stopped_event
+    assert state.snapshot()["task_status"] == "pending"
+
+
 def test_failed_destination(state):
     simulate(state, "success")
     report = Report(state.history(1)[0][0], "codex", A.EXHAUSTED, A.AVAILABLE)
@@ -232,6 +262,33 @@ def test_failed_destination(state):
     assert state.snapshot()["task_status"] == "uncertain"
     with pytest.raises(ValueError, match="Interrupted"):
         simulate_fallback(state, report, lambda *_: pytest.fail("retry"))
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_late_reply_preserves_current_task_pause(state, provider):
+    state.record(Event(provider, "old", "first", "prompt", "unknown", "previous request"))
+    state.save_checkpoint("Reviewed the previous request", reviewed=True)
+    state.set_task("Current objective")
+    simulate(state, "success")
+    report = Report(state.history(1)[0][0], "codex", A.EXHAUSTED, A.EXHAUSTED)
+    assert state.route(report, authorized=True, verified_billing=True) == (None, None)
+    assert state.snapshot()["task_status"] == "paused"
+    state.handoff("claude")
+    state.verify_revision("claude", 1)
+
+    state.record(Event(provider, "old", "first", "assistant", "unknown", "previous reply"))
+    assert "previous reply" in str(state.history())
+    with pytest.raises(ValueError, match="Local activity changed"):
+        state.verify_revision("claude", 1)
+    refreshed = state.handoff("claude")
+    assert "Task status: paused" in refreshed
+    assert "Current objective" in refreshed and "previous reply" not in refreshed
+    assert Store(state.root).snapshot()["task_status"] == "paused"
+
+    state.record(Event("claude", "fresh", "second", "prompt", "unknown", "check objective"))
+    assert state.snapshot()["task_status"] == "uncertain"
+    state.record(Event("claude", "fresh", "second", "assistant", "unknown", "checked"))
+    assert state.snapshot()["task_status"] == "pending"
 
 
 def test_destination_rejected_at_startup(state):
@@ -271,5 +328,7 @@ def test_pause_before_sharing(state, quota, gates, reason):
     payload = json.loads(state.history(1)[0][3])
     assert payload["reason"] == reason
     assert payload["reset_at"] == "2026-12-19T12:00:00+00:00"
+    state.next_step("Wait for quota")
+    assert state.status().pause == payload
     with state.connect() as db:
         assert db.execute("SELECT count(*) FROM handoffs").fetchone() == (0,)

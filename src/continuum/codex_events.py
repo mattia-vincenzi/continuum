@@ -3,9 +3,52 @@
 import json
 import re
 from collections.abc import Iterable
+from enum import StrEnum
 
 from continuum.adapters import Event
 from continuum.store import Store
+
+
+class TurnProblem(StrEnum):
+    USAGE_LIMIT = "usage limit reported"
+    RATE_LIMIT = "rate limit reported"
+    AUTH = "authentication failed"
+    INVALID_MODEL = "model unavailable"
+    PERMISSION = "permission denied"
+    CONTEXT = "context window exceeded"
+    INTERRUPTED = "interrupted"
+    UNKNOWN = "unconfirmed failure"
+
+
+class CodexTurnError(ValueError):
+    """Terminal signal only. Never infer permission to retry or switch."""
+
+    def __init__(self, problem: TurnProblem):
+        self.problem = problem
+        super().__init__(f"Codex turn did not complete successfully. {problem}. Inspect work.")
+
+
+def terminal_problem(status: object, error: object) -> TurnProblem:
+    if status == "interrupted":
+        return TurnProblem.INTERRUPTED
+    if (
+        status != "failed"
+        or not isinstance(error, dict)
+        or not isinstance(error.get("message"), str)
+    ):
+        return TurnProblem.UNKNOWN
+    code = error.get("codexErrorInfo")
+    if not isinstance(code, str):
+        return TurnProblem.UNKNOWN
+    return {
+        "usageLimitExceeded": TurnProblem.USAGE_LIMIT,
+        "rateLimitExceeded": TurnProblem.RATE_LIMIT,
+        "unauthorized": TurnProblem.AUTH,
+        "modelNotFound": TurnProblem.INVALID_MODEL,
+        "tooManyDenials": TurnProblem.PERMISSION,
+        "inferenceHookDenied": TurnProblem.PERMISSION,
+        "contextWindowExceeded": TurnProblem.CONTEXT,
+    }.get(code, TurnProblem.UNKNOWN)
 
 
 def identifier(value: object) -> str:
@@ -61,7 +104,7 @@ def consume_turn(
             if not isinstance(result, dict) or result.get("id") != turn:
                 continue
             if result.get("status") != "completed" or result.get("error") is not None:
-                raise ValueError("Codex turn did not complete successfully.")
+                raise CodexTurnError(terminal_problem(result.get("status"), result.get("error")))
             answer = final_answer if final_answer is not None else unphased_answer
             if not answer.strip():
                 raise ValueError("Missing final answer.")

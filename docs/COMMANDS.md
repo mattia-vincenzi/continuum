@@ -196,6 +196,9 @@ back. The command never retries a prompt or clears a paused task. Inspect
 unmatched prompts before using `continuum checkpoint "verified progress"
 --reviewed`. A process group still present blocks recovery.
 
+A late reply still advances local history and makes saved revisions
+stale. A paused task stays paused when a reply arrives by itself.
+
 After review, a prompt with no paired reply stays visible in conversation
 excerpts as `prompt (no recorded reply)`. For an exact pasted handoff
 with no added instruction, the excerpt shows its revision marker. Use the
@@ -204,8 +207,11 @@ before preparing the handoff. If a reply arrives after preparation,
 verify and regenerate the revision before sharing it.
 
 The user identifies expiry or unavailability during normal use. In tests,
-`status` also suggests the matching command for a simulated pause. The
-suggestion does not establish a provider error or a billing policy.
+`status` shows the simulated pause reason and any known reset time in UTC.
+For an expired session or invalid model it suggests the matching recovery
+command. Late replies, preference changes and ordinary checkpoints leave
+that guidance visible. Preparing recovery clears the suggestion while the
+task stays paused. A reviewed checkpoint returns the task to pending.
 
 ## Save a private Markdown copy
 
@@ -274,7 +280,12 @@ all agents and children stopped and review Git status before running
 This acknowledges **all** earlier unresolved prompts in the worktree and
 returns the task to pending. It preserves the journal and never retries.
 Recovery requires readable Git status. A live supervised group blocks it.
-In contrast, `prepare --reviewed` permits a single uncertain manual export.
+Use `prepare --reviewed` to permit a single uncertain manual export.
+
+If the journal has no matching prompt for a reviewed supervised run, the
+handoff can include the sanitized excerpt as `staged input (delivery unverified)`.
+Inspect the files and use the checkpoint before deciding whether to repeat
+anything. Use `--no-history` to omit the excerpt.
 The supervisor is internal and has only run simulated transports. Native
 CLIs you start yourself operate independently of the worktree lock.
 
@@ -340,3 +351,42 @@ The generated Claude status line embeds the threshold. Update its command
 manually after changing settings. Use a regular file owned by you and
 writable only by you. Unknown keys are rejected. Keep credentials out.
 These settings cannot authorize transfers, launch agents or enable spending.
+
+## Local session shortcuts
+
+From a trusted Git worktree with private state excluded, try these commands
+one at a time. Stop native agents and inspect the files between steps.
+
+```bash
+continuum start "Fix the parser" --provider codex --share
+continuum checkpoint "Parser fixed. Tests still pending."
+continuum next "Run parser tests"
+continuum switch claude --share
+continuum resume --share
+continuum switch codex --share
+```
+
+Each command with `--share` saves one local revision for manual submission.
+The TTY menu offers the same workflow under **s**. Open a fresh native
+session yourself and select the model there. Add `--model MODEL_ID` to
+start, switch or resume to remember the preference for that provider.
+Switch updates the preferred provider. Resume uses that preference, even
+if the last observed hook was from a different agent. The older prepare
+command leaves preferences unchanged. Use `--no-history` on switch or resume
+to exclude excerpts. Start always opens a new task boundary. It requires
+`--new-task` to replace an existing objective, checkpoint and next step.
+Prior journal entries remain local. Errors roll back selection, task and
+revision together. An unresolved turn needs a reviewed checkpoint first.
+
+## Optional Claude failure capture
+
+Preview with `continuum hooks claude --failures`. Include `--failures` when
+installing or checking to require StopFailure alongside the regular pair.
+For existing settings, review and merge only the missing event. No files
+are upgraded automatically. See [Claude hook input](https://code.claude.com/docs/en/hooks#stopfailure).
+
+A correlated failure appears in status until reviewed. Capture shows
+`failure_recorded` for a failed revision without a valid pair. Inspect
+native usage and billing before switching. The failure label stays local.
+An unknown code remains unknown. A missing prompt ID cannot be correlated.
+No automatic retry, purchase or provider launch follows the event.

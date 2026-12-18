@@ -25,8 +25,8 @@ from rich.text import Text
 
 from continuum import __version__
 from continuum.adapters import (
-    HOOK_EVENTS,
     configured_hooks,
+    hook_events,
     hook_settings,
     install_hooks,
     login_status,
@@ -71,8 +71,8 @@ def config() -> None:
 
 
 def status_panel(state: Store) -> None:
-    data = state.snapshot()
-    latest = state.history(1) or [(0, "", "none", "{}")]
+    status = state.status()
+    data = status.data
     table = Table.grid(padding=(0, 2))
     table.add_column(style="bold")
     table.add_column()
@@ -84,8 +84,8 @@ def status_panel(state: Store) -> None:
         ("Model preference", data[f"model_{data['preferred_provider']}"]),
         ("Last handoff prompt", data.get("last_handoff_prompt", "none")),
         ("Last observed", data.get("last_observed", "unknown")),
-        ("Last action", latest[0][2]),
-        ("Last prepared", state.latest_revision()),
+        ("Last action", status.last_action),
+        ("Last prepared", status.last_prepared),
         ("Current task", data["task"] or "No task saved"),
         ("Task status", data["task_status"]),
         ("Next step", data.get("next_step", "none")),
@@ -97,6 +97,8 @@ def status_panel(state: Store) -> None:
         ("Quota", "Codex: unknown | Claude: unknown"),
     ]:
         table.add_row(key, Text(value))
+    if status.failure:
+        table.add_row("Claude failure", Text(status.failure))
     if data["task_status"] == "uncertain":
         table.add_row(
             "Recovery",
@@ -105,11 +107,12 @@ def status_panel(state: Store) -> None:
                 '"verified progress" --reviewed'
             ),
         )
-    elif latest[0][2] == "fallback_paused":
-        report = json.loads(latest[0][3])
+    elif report := status.pause:
         reason = report.get("reason")
         source = report.get("source")
         table.add_row("Simulated pause", Text(str(reason)))
+        if (reset := report.get("reset_at")) and reset != "unknown":
+            table.add_row("Simulated reset", Text(reset))
         if source in ("codex", "claude") and reason in (Failure.EXPIRED, Failure.INVALID_MODEL):
             option = " --model MODEL_ID" if reason == Failure.INVALID_MODEL else ""
             table.add_row("Fresh session", Text(f"continuum recover {source}{option} --share"))
@@ -130,6 +133,7 @@ def render_history(state: Store, limit: int = 20) -> None:
 def render_capture(rows: list[Capture]) -> None:
     labels = {
         "no_revision": "none prepared",
+        "failure_recorded": "native failure recorded",
         "no_matching_prompt": "no matching prompt recorded",
         "prompt_without_later_reply": "prompt recorded, no later reply",
         "paired": "prompt and reply recorded",
@@ -183,7 +187,9 @@ def doctor_panel(auth: bool = False) -> None:
     else:
         console.print("Login not checked. Use doctor --auth for native status.")
     console.print("Billing and model access unverified. Automatic launch disabled.")
-    if platform.system() != "Darwin":
+    if sys.platform == "linux":
+        console.print("Linux preview · use export --stdout for terminal transfer.")
+    elif platform.system() != "Darwin":
         console.print("Note: macOS is the MVP target; this is a non-macOS environment.")
 
 
@@ -256,6 +262,7 @@ def manager() -> None:
     while True:
         status_panel(state)
         console.print(
+            "s  Start / resume / switch (manual)\n"
             "1  Save task\n2  Set preferred provider\n3  Set model preference\n"
             "4  View handoff preview\n5  View activity history\n6  Doctor\n"
             "7  Save next step\n8  Save checkpoint\n9  Prepare manual transfer\n"
@@ -263,11 +270,43 @@ def manager() -> None:
         )
         try:
             choice = Prompt.ask(
-                "Action", choices=["1", "2", "3", "4", "5", "6", "7", "8", "9", "c", "u", "q"]
+                "Action", choices=["s", "1", "2", "3", "4", "5", "6", "7", "8", "9", "c", "u", "q"]
             )
             if choice == "q":
                 break
-            if choice == "1":
+            if choice == "s":
+                current = state.snapshot()
+                objective = None if current["task"] else Prompt.ask("Task objective (no secrets)")
+                provider = Prompt.ask(
+                    "Target", choices=["codex", "claude"], default=current["preferred_provider"]
+                )
+                model = Prompt.ask("Model preference", default=current["model_" + provider])
+                no_history = (
+                    objective is not None
+                    or Prompt.ask(
+                        "Include recent conversation excerpts?", choices=["yes", "no"], default="no"
+                    )
+                    == "no"
+                )
+                transfer_warning(provider)
+                if (
+                    Prompt.ask(
+                        "Agents stopped and ready to prepare?", choices=["yes", "no"], default="no"
+                    )
+                    == "yes"
+                ):
+                    _, body = state.session_revision(
+                        provider=provider,
+                        model=model,
+                        budget=prefs.budget,
+                        no_history=no_history,
+                        objective=objective,
+                    )
+                    typer.echo(body)
+                    console.print(
+                        "Review before pasting into a fresh native session. No agent started."
+                    )
+            elif choice == "1":
                 state.set_task(Prompt.ask("Task objective (no secrets)"))
             elif choice == "2":
                 state.set_provider(Prompt.ask("Provider", choices=["codex", "claude"]))
@@ -491,24 +530,30 @@ def hooks(
     provider: str,
     install: Annotated[bool, typer.Option("--install")] = False,
     status_line: Annotated[bool, typer.Option("--status-line")] = False,
+    failures: Annotated[
+        bool, typer.Option("--failures", help="Include Claude StopFailure diagnostics.")
+    ] = False,
     warn_at: Threshold = None,
     check: Annotated[bool, typer.Option("--check", help="Check the project file offline.")] = False,
 ) -> None:
     """Print, install or check opt-in project hook settings."""
     validate_provider(provider)
+    if failures and provider != "claude":
+        raise typer.BadParameter("Use --failures with claude only.")
+    events = hook_events(provider, failures)
     if check:
         if install or status_line or warn_at is not None:
             raise typer.BadParameter("Use --check by itself.")
         try:
-            configured = configured_hooks(project_root(Path.cwd()), provider)
+            configured = configured_hooks(project_root(Path.cwd()), provider, failures=failures)
         except (ValueError, OSError) as exc:
             message = str(exc) if isinstance(exc, ValueError) else "Cannot read project hooks."
             typer.echo(message, err=True)
             raise typer.Exit(1) from None
-        for event in HOOK_EVENTS:
+        for event in events:
             status = "configured" if event in configured else "missing or different"
             typer.echo(f"{event}: {status}")
-        if not all(event in configured for event in HOOK_EVENTS):
+        if not all(event in configured for event in events):
             typer.echo(f"Compare the project file with continuum hooks {provider}.", err=True)
             raise typer.Exit(1)
         typer.echo("Project file checked. Verify native trust and capture separately.")
@@ -517,7 +562,9 @@ def hooks(
         raise typer.BadParameter("Use --status-line with claude only.")
     warn_at = warn_at or (settings().warn_at if status_line else 80)
     if not install:
-        typer.echo(hook_settings(provider, status_line=status_line, threshold=warn_at))
+        typer.echo(
+            hook_settings(provider, status_line=status_line, threshold=warn_at, failures=failures)
+        )
         return
     state = store(create=False)
     if not state.ignored():
@@ -529,7 +576,9 @@ def hooks(
         typer.echo(f"Cannot initialize state: {exc}", err=True)
         raise typer.Exit(1) from None
     try:
-        path = install_hooks(state.root, provider, status_line=status_line, threshold=warn_at)
+        path = install_hooks(
+            state.root, provider, status_line=status_line, threshold=warn_at, failures=failures
+        )
     except (OSError, ValueError):
         typer.echo(
             "Cannot create settings. Check paths or merge existing hooks manually.", err=True
@@ -594,6 +643,79 @@ def checkpoint(
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
     typer.echo("Checkpoint saved locally.")
+
+
+def manual_session(
+    provider: str | None,
+    model: str | None,
+    share: bool,
+    no_history: bool,
+    *,
+    objective: str | None = None,
+    new_task: bool = False,
+) -> None:
+    if provider is not None:
+        validate_provider(provider)
+    if not share:
+        typer.echo(
+            "Stop native agents and inspect work. Pass --share for a local revision.", err=True
+        )
+        raise typer.Exit(1)
+    budget = settings().budget
+    try:
+        target, body = store(create=objective is not None).session_revision(
+            provider=provider,
+            model=model,
+            budget=budget,
+            no_history=no_history,
+            objective=objective,
+            new_task=new_task,
+        )
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    transfer_warning(target)
+    typer.echo(
+        f"Review before pasting in a fresh {target} session here. "
+        "Select the model in the native UI. No agent started.",
+        err=True,
+    )
+    typer.echo(body)
+
+
+@app.command()
+def start(
+    objective: str,
+    provider: Annotated[str | None, typer.Option()] = None,
+    model: Annotated[str | None, typer.Option()] = None,
+    share: Annotated[bool, typer.Option("--share")] = False,
+    new_task: Annotated[
+        bool, typer.Option("--new-task", help="Replace the current objective and checkpoint.")
+    ] = False,
+) -> None:
+    """Save a task and print the first local handoff. No agent launch."""
+    manual_session(provider, model, share, True, objective=objective, new_task=new_task)
+
+
+@app.command()
+def resume(
+    model: Annotated[str | None, typer.Option()] = None,
+    share: Annotated[bool, typer.Option("--share")] = False,
+    no_history: Annotated[bool, typer.Option("--no-history")] = False,
+) -> None:
+    """Prepare a fresh manual handoff for the saved provider and task."""
+    manual_session(None, model, share, no_history)
+
+
+@app.command()
+def switch(
+    provider: str,
+    model: Annotated[str | None, typer.Option()] = None,
+    share: Annotated[bool, typer.Option("--share")] = False,
+    no_history: Annotated[bool, typer.Option("--no-history")] = False,
+) -> None:
+    """Select a preferred provider and prepare its manual handoff."""
+    manual_session(provider, model, share, no_history)
 
 
 @app.command()

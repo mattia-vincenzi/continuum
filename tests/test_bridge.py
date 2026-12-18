@@ -154,6 +154,10 @@ def test_hook_check_from_subfolder(tmp_path, monkeypatch, provider, file):
     )
     original = json.dumps(settings)
     path.write_text(original)
+    path.chmod(0o660)
+    unsafe = runner.invoke(app, check)
+    assert unsafe.exit_code == 1 and "owner-controlled" in unsafe.stderr
+    path.chmod(0o600)
     result = runner.invoke(app, check)
     assert result.exit_code == 0, result.output
     assert "UserPromptSubmit: configured" in result.stdout
@@ -193,6 +197,8 @@ def test_hook_check_rejects_unsafe_settings(tmp_path, monkeypatch, kind):
             file.write_text("{private-fixture")
         else:
             file.write_bytes(b"x" * (256 * 1024 + 1))
+    if kind in {"malformed", "oversized"}:
+        file.chmod(0o600)
     result = CliRunner().invoke(app, ["hooks", "codex", "--check"])
     assert result.exit_code == 1, result.output
     assert "private-fixture" not in result.output
@@ -459,3 +465,71 @@ def test_v2_upgrade_preserves_prepared_handoff(project):
     with project.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 3
     assert "revision 1" in project.snapshot()["last_handoff_prompt"]
+
+
+@pytest.mark.parametrize(
+    ("code", "label"),
+    [
+        ("rate_limit", "rate limit reported"),
+        ("authentication_failed", "authentication failed"),
+        ("model_not_found", "model unavailable"),
+        ("billing_error", "billing error"),
+        ("server_error", "server error"),
+        ("private-fixture", "unknown failure"),
+    ],
+)
+def test_stop_failure(project, code, label):
+    body = project.handoff("claude")
+    emit(project, "claude", "UserPromptSubmit", body)
+    raw = json.dumps(
+        dict(
+            cwd=str(project.root),
+            session_id="native-claude",
+            prompt_id="t1",
+            hook_event_name="StopFailure",
+            error=code,
+            error_details="private-fixture",
+            last_assistant_message="private-fixture rate_limit",
+        )
+    )
+    runner = CliRunner()
+    for _ in range(2):
+        result = runner.invoke(app, ["hook", "claude"], input=raw)
+        assert result.exit_code == 0 and json.loads(result.stdout) == {}
+    assert sum(row[2] == "failure" for row in project.history()) == 1
+    assert "private-fixture" not in str(project.history())
+    assert label in project.status().failure
+    assert "Claude failure" in runner.invoke(app, ["status"]).stdout
+    emit(project, "claude", "Stop", "late text")
+    assert project.snapshot()["task_status"] == "uncertain"
+    report = project.capture(("claude",))[0]
+    assert report.latest_capture == "failure_recorded" and report.paired_revision is None
+    with pytest.raises(ValueError, match="checkpoint"):
+        project.handoff("codex", reviewed=True)
+    project.save_checkpoint("Reviewed partial edit", reviewed=True)
+    assert project.status().failure is None
+    fresh = project.recover("codex")
+    assert "late text" not in fresh and label not in fresh
+    assert "Reviewed partial edit" in fresh
+
+
+def test_optional_failure_hook(project):
+    runner = CliRunner()
+    args = ["hooks", "claude"]
+    assert "StopFailure" not in runner.invoke(app, args).stdout
+    assert runner.invoke(app, ["hooks", "codex", "--failures"]).exit_code == 2
+    assert runner.invoke(app, [*args, "--failures", "--install"]).exit_code == 0
+    check = runner.invoke(app, [*args, "--check", "--failures"])
+    assert check.exit_code == 0 and "StopFailure: configured" in check.stdout
+    assert runner.invoke(app, [*args, "--check"]).exit_code == 0
+    for field in ("prompt_id", "error"):
+        data = dict(
+            cwd=str(project.root),
+            session_id="native",
+            prompt_id="turn",
+            hook_event_name="StopFailure",
+            error="server_error",
+        )
+        del data[field]
+        assert runner.invoke(app, ["hook", "claude"], input=json.dumps(data)).exit_code == 1
+    assert project.status().failure is None

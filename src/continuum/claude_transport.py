@@ -10,7 +10,7 @@ import uuid
 
 from continuum.context import clean
 from continuum.store import Store
-from continuum.supervisor import supervised
+from continuum.supervisor import JoinedTurn, supervised_run
 
 _MAX = 1024 * 1024
 
@@ -87,7 +87,9 @@ def _verify(state: Store, raw: bytes, native: str) -> None:
         raise ValueError("Claude hooks and result disagree. Inspect local history.")
 
 
-def simulate_turn(state: Store, fixture: list[str], *, prompt: str, timeout: float = 120) -> None:
+def simulate_turn(
+    state: Store, fixture: list[str], *, prompt: str, timeout: float = 120
+) -> JoinedTurn:
     """For injected test processes only. No live auth or billing checks."""
     payload = prompt.encode()
     if not fixture or not 0 < timeout <= 3600 or len(payload) > _MAX or not state.ignored():
@@ -113,7 +115,7 @@ def simulate_turn(state: Store, fixture: list[str], *, prompt: str, timeout: flo
     ]
     if model != "default":
         argv.extend(["--model", model])
-    with supervised(state, argv, provider="claude", prompt=prompt) as process:
+    with supervised_run(state, argv, provider="claude", prompt=prompt) as run:
         with state.connect() as db:
             if (
                 db.execute(
@@ -122,4 +124,6 @@ def simulate_turn(state: Store, fixture: list[str], *, prompt: str, timeout: flo
                 or state.snapshot()["model_claude"] != model
             ):
                 raise ValueError("Stale Claude session or model preference.")
-        _verify(state, _exchange(process, payload, timeout), native)
+        _verify(state, _exchange(run.process, payload, timeout), native)
+    assert run.joined is not None
+    return run.joined

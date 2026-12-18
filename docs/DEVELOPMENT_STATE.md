@@ -1,9 +1,127 @@
 # Development state · 2026-12-18
 
-0.1.0.dev0 · macOS arm64 · M0 partially verified. First local handoff
-increment implemented. Read COMMANDS.md for the opt-in workflow.
+0.1.0.dev0 · macOS arm64 · Manual handoffs verified in both directions.
+Read COMMANDS.md for the opt-in workflow and ADR-001.md for launch gates.
 
-## Latest handoff · 2026-12-18 · supervised interruption and crash recovery
+## Latest handoff · 2026-12-18 · local session commands and Linux preview
+
+- Updated cli.py and store.py. New start, resume and switch commands
+  and menu action s prepare local revisions. Task, provider and model
+  preferences commit with the handoff or roll back together. The user
+  still controls native sessions. No state migration or global update.
+- adapters.py, cli.py and store.py add optional Claude StopFailure
+  diagnostics via hooks claude --failures. Only fixed labels survive.
+  Unreviewed failures block transfers, including after a conflicting Stop.
+  Codex terminal error categories are handled in codex_events.py and
+  codex_transport.py using the CLI 0.178.0 schema. Both failure paths
+  have fixture coverage only. No live model prompt was sent.
+- Added tests/test_sessions.py and expanded test_bridge, test_codex_events,
+  test_config and test_usage. Updated scripts/check_install.py for a
+  supplied wheel, new commands and opt-in Claude hook configuration.
+  Updated README, ARCHITECTURE, COMMANDS, INSTALLATION, MVP,
+  PROVIDER_DISCOVERY, ROADMAP, SECURITY and added MANUAL_TESTS.md.
+- First Ubuntu run exposed eight fixture failures. Explicit private
+  permissions fixed three under umask 0002. Passing --warn-at to the
+  monitor tests isolated the mocked wait from Git subprocess polling.
+  Production file checks remain strict.
+- Final `pytest -q --tb=short` passed all 287 tests on macOS arm64
+  (Python 3.14.5) and Ubuntu 26.04.1 LTS aarch64 (Python 3.12.13,
+  Git 2.53.0, kernel 7.0.0-48-generic, Multipass). Ruff check and mypy
+  src scripts/check_install.py passed on both. Ruff format --check
+  src tests scripts and git diff --check passed locally.
+- Built with `uv build --wheel --no-config --no-cache`. Verified the
+  same ignored dist/continuum_local-0.1.0.dev0-py3-none-any.whl via
+  `scripts/check_install.py --python 3.12 --wheel PATH` on both hosts.
+  SHA-256 76dbc4d531d4a2dd33886e154c8ef72b4f673f37d9cf3c82539a18569d4c5890.
+  Global Mac command predates these changes. Use the checkout's
+  .venv/bin/continuum for the new commands.
+- Linux CLI binaries came from the provider npm packages, verified
+  against registry SHA-512. Doctor recognized Codex CLI 0.178.0 and
+  Claude Code 2.1.353 on both systems. Local Linux hook checks passed,
+  Codex App Server returned not listed in the untrusted test project.
+  No Linux login or native delivery tested. Temporary VM deleted by name.
+- Next step is MANUAL_TESTS.md sections 1–3 on a trusted Linux project
+  and cancellation on macOS. Record natural limit evidence separately.
+  M0 managed spending and permission controls are unresolved under ADR 001.
+  Automatic switching, managed resume and descendant shutdown for real
+  providers remain blocked. Never infer authorization from a failure hook.
+
+## Earlier handoff · 2026-12-18 · supervised fixture contract and pause guidance
+
+- Added `src/continuum/runner.py` with the internal single-turn adapter
+  contract and fixture runner. Both transports return a joined turn after
+  the supervisor verifies process exit and SQLite commits the paired
+  events. The result carries the exact stop ID for routing, native IDs,
+  preference and observed model. Reusing an old report after another turn
+  from the same provider fails. Only injected Python fixtures use this path.
+- Updated `supervisor.py`, `routing.py`, `store.py`, `codex_transport.py`
+  and `claude_transport.py`. A denied termination leaves the recorded
+  group in place and avoids an unbounded wait. Simulated mid-turn Codex
+  account changes, limit updates and errors interrupt for review.
+- Updated `cli.py` and `store.py` so status reads one consistent SQLite
+  snapshot. Late replies and ordinary checkpoints retain simulated pause
+  guidance and known reset time. Recovery supersedes old guidance. Three
+  regression cases failed before the fix. No schema migration required.
+- Updated the transport, supervisor and recovery tests, ARCHITECTURE,
+  COMMANDS, ROADMAP, MVP and INSTALLATION. Extended `scripts/check_install.py`
+  with private state checks, host details and Linux clipboard refusal.
+  The isolated install with `--python 3.12` passed on macOS arm64 with
+  CPython 3.12.13, two disposable projects and simulated hook roundtrips.
+- `pytest -xq --tb=short` passed all 263 tests on both Python 3.14.5 and
+  3.12.13. The latter used a temporary locked uv environment with the
+  pytest cache disabled. `ruff check .`, `ruff format --check src tests scripts`,
+  `mypy src scripts/check_install.py` and `git diff --check` passed.
+- Offline doctor found Codex CLI 0.178.0 and Claude Code 2.1.353. No model
+  prompts were sent. The existing user-level install predates these changes.
+- Next M0 step requires evidence of enforced subscription-only spending and
+  approval handling on the installed CLIs. Keep managed launch disabled
+  under ADR-001. Native expiry, interruption and crash trials need explicit
+  live consent. A19 awaits a natural limit. Linux needs a native host for
+  the INSTALLATION.md checks and native hook trials.
+
+## Earlier handoff · 2026-12-18 · late replies preserve paused state
+
+- Updated `src/continuum/store.py` so assistant capture does not clear
+  `paused`. A reply still enters history and invalidates any saved
+  revision through the watermark. Capturing a fresh prompt still
+  begins an uncertain turn until its reply is recorded.
+- Added two regression cases in `tests/test_claude_transport.py` using
+  the simulated both-constrained routing path. A late Codex or Claude
+  reply to an earlier task preserves the current task's pause and
+  stays out of current-task excerpts. Both cases reproduced the issue
+  before the fix. Updated ARCHITECTURE, COMMANDS, MVP and ROADMAP.
+- `.venv/bin/pytest -xq` passed (254 tests). Ruff check and format,
+  mypy, offline doctor and `git diff --check` passed. Doctor reported
+  installed Codex CLI 0.178.0 and Claude Code 2.1.353. No native model
+  turn was sent.
+- Next local task is to keep the simulated pause reason and applicable
+  recovery hint visible in `status` after later journal activity, without
+  surfacing obsolete reasons after recovery. Native interruption, crash
+  and expiry checks remain open, and managed dispatch is gated by ADR-001.
+
+## Earlier handoff · 2026-12-18 · staged input in reviewed recovery
+
+- Updated `src/continuum/store.py` to include a sanitized staging excerpt
+  when a reviewed checkpoint closes a supervised run with no matching
+  prompt captured before review. The handoff labels delivery unverified.
+  Stopped and rejected runs are excluded. Staged input shares the task
+  and destination watermark boundaries, excerpt budget and
+  `--no-history` setting. Existing journals need no migration.
+- Updated `tests/test_supervisor.py`. Local wrapper crashes in both
+  directions preserved the partial file, logical session and compact
+  revision reference with a redacted suffix. Tests also cover matching
+  native prompts, rejected runs, reviewed access, omission on request
+  and incremental returns. Updated ARCHITECTURE, COMMANDS, MVP and ROADMAP.
+- `.venv/bin/pytest -xq` passed (252 tests). The focused supervisor,
+  recovery and projection suite passed (65 tests). Ruff check and
+  format, mypy, offline doctor and `git diff --check` passed on macOS
+  arm64. No native model turn was sent.
+- Native cancellation, crash and expiry remain unverified. Next local
+  task is to verify that a late reply from a previous task cannot change
+  the current task's paused state. Managed dispatch remains gated by
+  ADR-001.
+
+## Earlier handoff · 2026-12-18 · supervised interruption and crash recovery
 
 - Updated `supervisor.py` to keep the owned leader unreaped across
   SIGTERM, a 250 ms grace period and SIGKILL. A descendant that ignores

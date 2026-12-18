@@ -215,3 +215,19 @@ describe how enabled credit balances can fund requests beyond included usage.
 approval flow for calls that require permission. Managed dispatch still
 requires evidence of binding spend controls, preserved approvals and safe
 shutdown. A login and a metadata snapshot do not satisfy those conditions.
+
+## 2026-12-18 · structured failure diagnostics
+
+The locally generated Codex CLI 0.178.0 v2 TurnCompletedNotification
+schema identifies turn.error.codexErrorInfo. The fixture consumer checks
+matching thread and turn, failed status and a structured error. It
+distinguishes usageLimitExceeded from rateLimitExceeded, unavailable
+models, context limits, auth and denials. Unrecognized codes, HTTP status
+alone and free text cannot establish exhausted quota.
+
+The [Claude hook reference](https://code.claude.com/docs/en/hooks#stopfailure)
+documents StopFailure and a structured error field. The opt-in handler
+requires a main-session prompt ID, maps known categories to fixed strings
+and discards raw details and rendered error messages. Rate limits remain
+advisory. Delivery on an actual failure is unverified. Neither account
+has been deliberately exhausted.

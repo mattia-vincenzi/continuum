@@ -26,6 +26,14 @@ The starter is not the final MVP. All below must pass on the target Mac.
 
 Use a disposable local repository with innocuous tasks for live tests. Do not deliberately waste subscriptions to force exhaustion; mock P0 then verify at naturally encountered limit. Until A19, mark quota-based switching as simulated or provisional. No public release requirement. Do not claim exact transfer of private context.
 
+## Manual sign-off
+
+Follow [the manual guide](MANUAL_TESTS.md) for the open native cases.
+The same Python wheel passed isolated installation on macOS and Ubuntu
+ARM64. The 287-test suite passed on both hosts. The new session commands
+cover local A15 resume. A10 and A18 include simulated Claude failures
+and typed Codex terminal errors. Native exhaustion and launch remain open.
+
 ## Verification status · 2026-12-18
 
 Target environment is macOS arm64 with Python 3.14.5, Codex CLI 0.178.0
@@ -42,17 +50,17 @@ and [ADR 001](ADR-001.md) for the conditions required for managed launch.
 | A05 | Native Codex revision 1 paired after editing only the first fixture. The second fixture and both index entries stayed intact. Simulated interrupted runs preserved prompts, changes and uncertain status | Native interrupted coding turn |
 | A06 | Native Claude revision 2 paired in the coding trial. Claude received the goal and pending edit in the same logical session, verified the first dirty file, and edited only the second | Covered for the manual handoff |
 | A07 | Native Codex revision 3 paired after receiving Claude's reply and both dirty paths. Both working file hashes and staged baselines matched after the return | Covered for the manual handoff |
-| A08 | Simulated one-shot fallback in both directions after source exit. Codex monitoring pauses on allowlisted provider limit reasons tested with fixtures | Naturally observed limit and managed fallback |
-| A09 | Simulated both constrained, with pause and no repeat attempt | Real concurrent limit observations |
-| A10 | Simulated auth, network and approval failures with distinct decisions | Native failure handling and interactive approvals |
-| A11 | Local subprocess fixtures verified that a wrapper crash preserves a partial edit through reviewed recovery and that interrupt cleanup stops a descendant that ignores SIGTERM. During the native Codex wait trial the prompt briefly had no matching reply, then `WAIT_FINISHED` paired and the fixture stayed intact | Observe a native cancellation with no later reply and test crash recovery separately |
-| A12 | Simulated managed writer contention and lingering child detection | Managed native launch. Independent native terminals remain user-controlled |
+| A08 | The shared fixture runner switches once in either direction after a joined turn. A later turn by the same provider invalidates the first report | Naturally observed limit and managed fallback |
+| A09 | Both constrained in simulation. A later reply from either provider keeps the task paused. Status retains the reason and any known reset time | Real concurrent limit observations |
+| A10 | Simulated auth, network and approval failures with distinct decisions. Mid-turn Codex account and quota notifications interrupt the simulated stream for review | Native failure handling and interactive approvals |
+| A11 | Local subprocess fixtures verified that a wrapper crash preserves a partial edit and a sanitized input excerpt with unverified delivery through reviewed recovery in both directions. Interrupt cleanup stops a descendant that ignores SIGTERM. During the native Codex wait trial the prompt briefly had no matching reply, then `WAIT_FINISHED` paired and the fixture stayed intact | Observe a native cancellation with no later reply and test crash recovery separately |
+| A12 | Simulated writer contention, lingering child detection and denied termination. The recorded group blocks recovery until exit | Managed native launch. Independent native terminals remain user-controlled |
 | A13 | Simulated duplicates, malformed input, partial turns, reversed capture order and journal contention | Native interruption and ordering under managed launch |
 | A14 | Native Codex reported `gpt-6.2-sol` on revision 1 and `gpt-6.1-terra` on revision 3 in the same logical session | Covered for the manual Codex model change |
 | A15 | Reopened local journal with logical ID, task, revisions and preferences | Native managed resume |
 | A16 | Simulated redaction, bounded exports and metadata-only capture report | Review real context before each transfer |
 | A17 | Redirected CLI subprocesses with `NO_COLOR` and no interactive prompt | Covered locally |
-| A18 | Offline recovery with a new revision and optional model preference | Native expiry and model error classification |
+| A18 | Offline recovery with a new revision and optional model preference. Guidance survives late activity and clears on recovery | Native expiry and model error classification |
 | A19 | Pending a naturally observed native quota limit | Record the structured signal and verify safe routing |
 
 ## Native incremental return trial

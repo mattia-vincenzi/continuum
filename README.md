@@ -6,10 +6,11 @@
 </p>
 
 <p align="center">
-  <strong>macOS · Python 3.12+ · Local SQLite</strong><br>
+  <strong>macOS · Linux preview · Python 3.12+ · Local SQLite</strong><br>
   <a href="docs/COMMANDS.md">Command guide</a> ·
   <a href="docs/SECURITY.md">Privacy</a> ·
-  <a href="docs/ROADMAP.md">Roadmap</a>
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="docs/MANUAL_TESTS.md">Manual tests</a>
 </p>
 
 Continuum helps you pick up a coding task in **Codex CLI** or **Claude Code**.
@@ -37,9 +38,10 @@ exclusions before saving anything. Each worktree has its own private journal.
 
 ```bash
 continuum init
-continuum task "Fix the CSV importer for dates with missing years"
+continuum start "Fix the CSV importer for dates with missing years" --provider codex --share
 ```
 
+Review the printed prompt before pasting it into a fresh Codex session.
 To capture prompts and final answers, [set up the optional hooks](docs/COMMANDS.md)
 before starting the agent. Without hooks, use checkpoints to record progress.
 
@@ -50,7 +52,7 @@ what happened. For example, if one test still fails, run
 continuum checkpoint "Parser updated. The leap-day test still fails."
 continuum next "Check the missing-year rule and rerun the date tests"
 continuum handoff claude
-continuum prepare claude --share
+continuum switch claude --share
 ```
 
 **3. Continue in Claude Code.** Review the printed text for accuracy and
@@ -58,10 +60,14 @@ secrets, then paste it into a fresh Claude session in the same project.
 `--share` saves and prints a local revision. It sends nothing.
 Add `--no-history` to omit conversation excerpts from a transfer.
 To switch back, stop Claude, update the checkpoint and preview with
-`continuum handoff codex`. Then run `continuum prepare codex --share`.
+`continuum handoff codex`. Then run `continuum switch codex --share`.
 If hooks captured a previous Codex handoff and its reply, the preview
 focuses on messages recorded since that snapshot. Keep important decisions
 in the checkpoint because conversation excerpts are limited.
+
+Use `continuum resume --share` to prepare a new revision for your saved
+provider and task. Add `--model MODEL_ID` to save a preference. Select it
+in the native UI before submitting.
 
 On macOS, `continuum export claude 1 --clipboard` verifies and copies the
 reviewed revision for pasting. Use the revision number from your own
@@ -73,6 +79,7 @@ Use `continuum export claude 1 --stdout` to print the exact verified prompt.
 | Command | What it does |
 | --- | --- |
 | `continuum` | Open the offline project menu |
+| `continuum hooks claude --failures` | Preview optional Claude error capture |
 | `continuum status` | Show the current task and next step |
 | `continuum hooks codex --check` | Check the local hook commands, also available for Claude |
 | `continuum capture` | Check which handoffs have a recorded prompt and reply |

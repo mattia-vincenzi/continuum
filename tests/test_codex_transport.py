@@ -74,6 +74,8 @@ if mode in ("success","secret","default","handoff","fallback"):
     sys.exit(0)
 if mode=="approval":
     send(id=33,method="item/commandExecution/requestApproval",params=dict(threadId=native))
+if mode in ("account/updated","account/rateLimits/updated","error-event"):
+    send(method="error" if mode=="error-event" else mode,params={})
 if mode=="partial":
     print('{"method":',end='',flush=True)
 cancel=json.loads(input())
@@ -110,9 +112,19 @@ def test_timed_turn(state):
         )
 
 
-@pytest.mark.parametrize("mode", ["approval", "partial", "timeout"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "approval",
+        "partial",
+        "timeout",
+        "account/updated",
+        "account/rateLimits/updated",
+        "error-event",
+    ],
+)
 def test_interrupt(state, mode):
-    with pytest.raises(ValueError if mode == "approval" else TimeoutError):
+    with pytest.raises(TimeoutError if mode in ("partial", "timeout") else ValueError):
         simulate(state, mode)
     assert Path(state.root, "cancelled").exists()
     assert state.snapshot()["task_status"] == "uncertain"

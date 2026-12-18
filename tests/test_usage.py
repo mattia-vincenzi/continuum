@@ -64,7 +64,7 @@ def test_watch_pauses_on_recognized_provider_limit(monkeypatch, status, message)
     probe = AsyncMock(return_value=observed)
     monkeypatch.setattr(cli, "probe", probe)
     monkeypatch.setattr(cli.time, "sleep", lambda _: pytest.fail("Should pause"))
-    result = CliRunner().invoke(cli.app, ["usage", "--watch"])
+    result = CliRunner().invoke(cli.app, ["usage", "--watch", "--warn-at", "80"])
     assert result.exit_code == 0
     assert f"PAUSE · provider reports {message}" in result.stdout
     assert "Monitoring paused" in result.stdout

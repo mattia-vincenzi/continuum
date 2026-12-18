@@ -10,6 +10,26 @@ from dataclasses import dataclass
 from pathlib import Path
 
 HOOK_EVENTS = ("UserPromptSubmit", "Stop")
+CLAUDE_FAILURES = {
+    "rate_limit": "rate limit reported · check quota and credits before switching",
+    "authentication_failed": "authentication failed",
+    "oauth_org_not_allowed": "organization access denied",
+    "account_on_hold": "account on hold",
+    "billing_error": "billing error · check account before continuing",
+    "invalid_request": "invalid request",
+    "model_not_found": "model unavailable · choose another model after review",
+    "server_error": "server error",
+    "max_output_tokens": "output limit reached",
+    "cloud_credential_error": "cloud credential error",
+}
+
+
+def hook_events(provider: str, failures: bool) -> tuple[str, ...]:
+    if failures and provider != "claude":
+        raise ValueError("Failure capture is available only for Claude.")
+    return (*HOOK_EVENTS, "StopFailure") if failures else HOOK_EVENTS
+
+
 HOOK_FILES = {"codex": "hooks.json", "claude": "settings.local.json"}
 HOOK_SETTINGS_LIMIT = 256 * 1024
 
@@ -55,6 +75,9 @@ def parse_hook(provider: str, root: Path, raw: bytes) -> Event:
     match field("hook_event_name"):
         case "UserPromptSubmit":
             kind, text = "prompt", field("prompt")
+        case "StopFailure" if provider == "claude":
+            kind = "failure"
+            text = CLAUDE_FAILURES.get(field("error"), "unknown failure")
         case "Stop":
             kind, text = "assistant", field("last_assistant_message")
         case _:
@@ -68,9 +91,13 @@ def hook_command(provider: str) -> str:
     return shlex.join([sys.executable, "-I", "-m", "continuum.cli", "hook", provider])
 
 
-def hook_settings(provider: str, *, status_line: bool = False, threshold: int = 80) -> str:
+def hook_settings(
+    provider: str, *, status_line: bool = False, threshold: int = 80, failures: bool = False
+) -> str:
     command = {"type": "command", "command": hook_command(provider)}
-    settings: dict[str, object] = {"hooks": {name: [{"hooks": [command]}] for name in HOOK_EVENTS}}
+    settings: dict[str, object] = {
+        "hooks": {name: [{"hooks": [command]}] for name in hook_events(provider, failures)}
+    }
     if status_line:
         if provider != "claude" or not 1 <= threshold <= 100:
             raise ValueError("Status line requires Claude and a threshold from 1 to 100.")
@@ -92,10 +119,17 @@ def hook_settings(provider: str, *, status_line: bool = False, threshold: int = 
 
 
 def install_hooks(
-    root: Path, provider: str, *, status_line: bool = False, threshold: int = 80
+    root: Path,
+    provider: str,
+    *,
+    status_line: bool = False,
+    threshold: int = 80,
+    failures: bool = False,
 ) -> Path:
     """Create new project settings only. Never merge or replace existing files."""
-    settings = hook_settings(provider, status_line=status_line, threshold=threshold)
+    settings = hook_settings(
+        provider, status_line=status_line, threshold=threshold, failures=failures
+    )
     directory = root / f".{provider}"
     directory.mkdir(mode=0o700, exist_ok=True)
     filename = HOOK_FILES[provider]
@@ -114,7 +148,7 @@ def install_hooks(
     return directory / filename
 
 
-def configured_hooks(root: Path, provider: str) -> set[str]:
+def configured_hooks(root: Path, provider: str, *, failures: bool = False) -> set[str]:
     """Recognize generated hook commands in the local project file."""
     command = hook_command(provider)
     filename = HOOK_FILES[provider]
@@ -150,7 +184,7 @@ def configured_hooks(root: Path, provider: str) -> set[str]:
         raise ValueError("Expected a hooks object in project hook settings.")
 
     configured = set()
-    for event in HOOK_EVENTS:
+    for event in hook_events(provider, failures):
         groups = hooks.get(event, [])
         if not isinstance(groups, list):
             continue
