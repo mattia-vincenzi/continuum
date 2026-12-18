@@ -1,0 +1,10 @@
+{
+  "primary": "#667CFA",
+  "secondary": "#8B5CF6",
+  "dark": {"background": "#11141C", "surface": "#1C2230", "text": "#F1F5F9", "muted": "#A1AABB"},
+  "light": {"background": "#F1F5F9", "text": "#172033", "muted": "#526078", "primary": "#394FC6"},
+  "success": "#22C55E",
+  "warning": "#F59E0B",
+  "error": "#EF4444",
+  "providers": {"codex": "#10B981", "claude": "#D97757"}
+}

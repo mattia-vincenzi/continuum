@@ -1,0 +1,659 @@
+"""Interactive management foundation, without live agents or network requests."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import platform
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from dataclasses import asdict
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.prompt import Prompt
+from rich.table import Table
+from rich.text import Text
+
+from continuum import __version__
+from continuum.adapters import hook_settings, install_hooks, login_status, parse_hook
+from continuum.codex_probe import Usage, probe
+from continuum.config import Settings, load
+from continuum.routing import Failure
+from continuum.store import Capture, Store, project_root
+from continuum.usage import Notice, claude_notice, codex_notice
+
+app = typer.Typer(no_args_is_help=False, help="Local AI coding session manager.")
+console = Console(no_color="NO_COLOR" in os.environ)
+
+
+def store(*, create: bool = True) -> Store:
+    state = Store(project_root(Path.cwd()))
+    if create:
+        try:
+            state.initialize()
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            typer.echo(f"Cannot initialize state: {exc}", err=True)
+            raise typer.Exit(1) from exc
+    if create and not state.ignored():
+        typer.echo("Warning: Git exclusion unverified. Keep .continuum/ private.", err=True)
+    return state
+
+
+def settings() -> Settings:
+    try:
+        return load(project_root(Path.cwd()))
+    except (ValueError, OSError) as exc:
+        typer.echo(f"Cannot load config.toml: {exc}", err=True)
+        raise typer.Exit(1) from None
+
+
+@app.command()
+def config() -> None:
+    """Show effective offline settings without creating files."""
+    values = settings()
+    typer.echo(f"warn_at = {values.warn_at}\nbudget = {values.budget}")
+
+
+def status_panel(state: Store) -> None:
+    data = state.snapshot()
+    latest = state.history(1) or [(0, "", "none", "{}")]
+    table = Table.grid(padding=(0, 2))
+    table.add_column(style="bold")
+    table.add_column()
+    for key, value in [
+        ("Project", str(state.root)),
+        ("Session", data["session_id"]),
+        ("State", "Local journal · native agents unmanaged"),
+        ("Preferred provider", data["preferred_provider"]),
+        ("Model preference", data[f"model_{data['preferred_provider']}"]),
+        ("Last handoff prompt", data.get("last_handoff_prompt", "none")),
+        ("Last observed", data.get("last_observed", "unknown")),
+        ("Last action", latest[0][2]),
+        ("Last prepared", state.latest_revision()),
+        ("Current task", data["task"] or "No task saved"),
+        ("Task status", data["task_status"]),
+        ("Next step", data.get("next_step", "none")),
+        ("Checkpoint", data.get("checkpoint_note") or "none"),
+        (
+            "Supervision",
+            "run open · inspect before recovery" if data.get("process_group") else "idle",
+        ),
+        ("Quota", "Codex: unknown | Claude: unknown"),
+    ]:
+        table.add_row(key, Text(value))
+    if data["task_status"] == "uncertain":
+        table.add_row(
+            "Recovery",
+            Text(
+                "Stop agents, inspect changes, then run continuum checkpoint "
+                '"verified progress" --reviewed'
+            ),
+        )
+    elif latest[0][2] == "fallback_paused":
+        report = json.loads(latest[0][3])
+        reason = report.get("reason")
+        source = report.get("source")
+        table.add_row("Simulated pause", Text(str(reason)))
+        if source in ("codex", "claude") and reason in (Failure.EXPIRED, Failure.INVALID_MODEL):
+            option = " --model MODEL_ID" if reason == Failure.INVALID_MODEL else ""
+            table.add_row("Fresh session", Text(f"continuum recover {source}{option} --share"))
+    console.print(Panel(table, title="Project status", border_style="blue"))
+
+
+def render_history(state: Store, limit: int = 20) -> None:
+    entries = state.history(limit)
+    if not entries:
+        console.print("No local events yet.")
+        return
+    table = Table("Time (UTC)", "Event", "Data")
+    for _, timestamp, kind, payload in reversed(entries):
+        table.add_row(Text(timestamp[:19]), Text(kind), Text(payload))
+    console.print(table)
+
+
+def render_capture(rows: list[Capture]) -> None:
+    labels = {
+        "no_revision": "none prepared",
+        "no_matching_prompt": "no matching prompt recorded",
+        "prompt_without_later_reply": "prompt recorded, no later reply",
+        "paired": "prompt and reply recorded",
+    }
+    console.print("Local capture · current task")
+    for row in rows:
+        latest = f"revision {row.latest_revision}, " if row.latest_revision is not None else ""
+        paired = (
+            f"revision {row.paired_revision}, through event {row.paired_watermark}"
+            if row.paired_revision is not None
+            else "none"
+        )
+        console.print(
+            Text(
+                f"{row.provider}\n"
+                f"  Latest prepared: {latest}{labels[row.latest_capture]}\n"
+                f"  Latest paired: {paired}\n"
+                f"  Prompts without reply: {row.prompts_without_reply}\n"
+                f"  Replies without prompt: {row.replies_without_prompt}\n"
+                f"  Replies recorded before prompt: {row.replies_before_prompt}"
+            )
+        )
+
+
+def doctor_panel(auth: bool = False) -> None:
+    console.print(Text(f"Continuum {__version__} · Python {platform.python_version()}"))
+    console.print(Text(f"{platform.system()} {platform.machine()}"))
+    table = Table("Dependency", "Status", "Version")
+    for binary in ("git", "codex", "claude"):
+        path = shutil.which(binary)
+        if path is None:
+            table.add_row(binary, Text("Missing", style="yellow"), "—")
+            continue
+        try:
+            process = subprocess.run(
+                [path, "--version"], capture_output=True, text=True, timeout=5, check=False
+            )
+            version = re.search(r"\b\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?\b", process.stdout)
+            result = version.group(0) if version else "Unknown"
+            # Never render stderr or arbitrary diagnostic output.
+            if process.returncode:
+                table.add_row(binary, "Installed; probe failed", "Unknown")
+            else:
+                table.add_row(binary, Text("Installed", style="green"), Text(result))
+        except (OSError, subprocess.SubprocessError):
+            table.add_row(binary, "Installed; probe failed", "Unknown")
+    console.print(table)
+    if auth:
+        for provider in ("codex", "claude"):
+            console.print(Text(f"{provider} native login: {login_status(provider)}"))
+    else:
+        console.print("Login not checked. Use doctor --auth for native status.")
+    console.print("Billing and model access unverified. Automatic launch disabled.")
+    if platform.system() != "Darwin":
+        console.print("Note: macOS is the MVP target; this is a non-macOS environment.")
+
+
+Threshold = Annotated[
+    int | None, typer.Option("--warn-at", min=1, max=100, help="Warn at this percent used.")
+]
+
+
+def report_usage(result: Usage, threshold: int, *, err: bool = False) -> Notice:
+    notice = codex_notice(result, threshold)
+    prefix = "! " if notice.warning else ""
+    typer.secho(prefix + notice.text, fg="yellow" if notice.warning else None, err=err)
+    return notice
+
+
+@app.command()
+def usage(
+    warn_at: Threshold = None,
+    watch: Annotated[bool, typer.Option("--watch")] = False,
+    bell: Annotated[
+        bool, typer.Option("--bell", help="Ring the terminal bell on a new warning.")
+    ] = False,
+) -> None:
+    """Check current Codex limits online. With --watch repeat every five minutes."""
+    warn_at = warn_at or settings().warn_at
+    previous = Notice("", False)
+    while True:
+        result = asyncio.run(probe())
+        typer.echo(time.strftime("%Y-%m-%d %H:%M:%S %Z"))
+        notice = report_usage(result, warn_at)
+        if (
+            bell
+            and sys.stdout.isatty()
+            and (
+                (notice.warning and not previous.warning) or (notice.switch and not previous.switch)
+            )
+        ):
+            typer.echo("\a", nl=False)
+        previous = notice
+        if not watch:
+            return
+        if result == Usage() or result.included is False or result.spend_blocked:
+            typer.echo("Monitoring paused. Check native usage before continuing.")
+            return
+        time.sleep(300)
+
+
+@app.command("claude-status", hidden=True)
+def claude_status(warn_at: Threshold = 80) -> None:
+    """Show only allowlisted quota percentages from Claude status line stdin."""
+    typer.echo(claude_notice(sys.stdin.buffer.read(1048577), warn_at or 80).text)
+
+
+def transfer_warning(provider: str) -> None:
+    typer.echo(
+        f"Check {provider} quota and credit settings before sending. "
+        "The next prompt may consume credits. This export is local.",
+        err=True,
+    )
+
+
+def manager() -> None:
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        console.print("Use continuum --help or an explicit command in non-interactive terminals.")
+        return
+    prefs = settings()
+    state = store()
+    console.print(Text("∞  C O N T I N U U M", style="bold blue"))
+    console.print("Switch agents. Keep building.")
+    while True:
+        status_panel(state)
+        console.print(
+            "1  Save task\n2  Set preferred provider\n3  Set model preference\n"
+            "4  View handoff preview\n5  View activity history\n6  Doctor\n"
+            "7  Save next step\n8  Save checkpoint\n9  Prepare manual transfer\n"
+            "c  Check local capture\nu  Check Codex usage online\nq  Quit"
+        )
+        try:
+            choice = Prompt.ask(
+                "Action", choices=["1", "2", "3", "4", "5", "6", "7", "8", "9", "c", "u", "q"]
+            )
+            if choice == "q":
+                break
+            if choice == "1":
+                state.set_task(Prompt.ask("Task objective (no secrets)"))
+            elif choice == "2":
+                state.set_provider(Prompt.ask("Provider", choices=["codex", "claude"]))
+            elif choice == "3":
+                provider = Prompt.ask("Provider", choices=["codex", "claude"])
+                state.set_model(provider, Prompt.ask("Model ID", default="default"))
+            elif choice == "4":
+                provider = Prompt.ask(
+                    "Preview for",
+                    choices=["codex", "claude"],
+                    default=state.snapshot()["preferred_provider"],
+                )
+                console.print(Text(state.preview(provider, budget=prefs.budget, no_history=False)))
+            elif choice == "5":
+                render_history(state)
+            elif choice == "6":
+                doctor_panel()
+            elif choice == "7":
+                state.next_step(Prompt.ask("Next step (no secrets)"))
+            elif choice == "8":
+                state.save_checkpoint(Prompt.ask("Verified progress, tests or errors (no secrets)"))
+            elif choice == "c":
+                render_capture(state.capture(("codex", "claude")))
+            elif choice == "u":
+                report_usage(asyncio.run(probe()), prefs.warn_at)
+            elif choice == "9":
+                provider = Prompt.ask("Target", choices=["codex", "claude"])
+                transfer_warning(provider)
+                if (
+                    Prompt.ask(
+                        "Agents stopped and ready to export?", choices=["yes", "no"], default="no"
+                    )
+                    == "yes"
+                ):
+                    typer.echo(state.handoff(provider, budget=prefs.budget))
+        except (KeyboardInterrupt, EOFError):
+            break
+        except (ValueError, sqlite3.Error, OSError) as exc:
+            console.print(Text(str(exc), style="red"))
+
+
+@app.callback(invoke_without_command=True)
+def main(
+    ctx: typer.Context,
+    version: Annotated[bool, typer.Option("--version", help="Show version.")] = False,
+) -> None:
+    if version:
+        console.print(__version__)
+        raise typer.Exit()
+    if ctx.invoked_subcommand is None:
+        manager()
+
+
+@app.command()
+def init() -> None:
+    """Initialize local project state."""
+    state = store()
+    console.print(Text(f"Initialized {state.directory}"))
+    console.print("Keep .continuum/ out of Git; no project instructions were changed.")
+
+
+@app.command()
+def status() -> None:
+    """Display management state; not live provider status."""
+    state = store(create=False)
+    if not state.exists:
+        console.print("Not initialized. Run continuum init.")
+        raise typer.Exit(1)
+    status_panel(state)
+
+
+@app.command()
+def doctor(
+    auth: Annotated[bool, typer.Option("--auth")] = False,
+    check_hooks: Annotated[
+        bool, typer.Option("--codex-hooks", help="Check native project hook trust via App Server.")
+    ] = False,
+    usage: Annotated[
+        bool, typer.Option("--codex-usage", help="Request current Codex account metadata online.")
+    ] = False,
+) -> None:
+    """Check local dependencies and optionally probe native login status."""
+    doctor_panel(auth)
+    if check_hooks:
+        root = project_root(Path.cwd())
+        hooks = asyncio.run(probe(root, usage=False)).hooks
+        console.print(Text(f"Codex project hooks via App Server: {hooks}"))
+        if hooks == "not listed" and (root / ".codex/hooks.json").is_file():
+            console.print(
+                "Project hook file exists. Check project trust and review /hooks in Codex."
+            )
+    if usage:
+        result = asyncio.run(probe())
+        console.print("Codex App Server · current observation")
+        for label, value in (
+            ("Included usage allowed", result.included),
+            ("Credits available", result.credits),
+            ("Primary used", result.primary),
+            ("Secondary used", result.secondary),
+        ):
+            display = "unknown" if value is None else str(value)
+            if type(value) is int:
+                display += "%"
+            console.print(Text(f"{label}: {display}"))
+        report_usage(result, settings().warn_at)
+        console.print("This observation cannot rule out extra charges.")
+
+
+def validate_provider(provider: str) -> str:
+    if provider not in {"codex", "claude"}:
+        raise typer.BadParameter("Choose codex or claude.")
+    return provider
+
+
+@app.command()
+def prefer(provider: str) -> None:
+    """Set provider preference (does not launch or switch a process)."""
+    provider = validate_provider(provider)
+    try:
+        store().set_provider(provider)
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    console.print(Text(f"Preferred provider: {provider}. No provider launched."))
+
+
+@app.command()
+def model(provider: str, model_id: str) -> None:
+    """Set a model ID preference for a provider."""
+    provider = validate_provider(provider)
+    try:
+        store().set_model(provider, model_id)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    console.print(Text(f"{provider} model preference: {model_id}. Availability not verified."))
+
+
+@app.command()
+def task(objective: str) -> None:
+    """Save the current task objective locally."""
+    try:
+        store().set_task(objective)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    console.print("Task saved locally.")
+
+
+@app.command()
+def history(limit: Annotated[int, typer.Option(min=1, max=200)] = 20) -> None:
+    """Show recent local events, not native transcripts."""
+    state = store(create=False)
+    if not state.exists:
+        console.print("Not initialized. Run continuum init.")
+        raise typer.Exit(1)
+    render_history(state, limit)
+
+
+@app.command("export-history")
+def export_history(
+    limit: Annotated[int, typer.Option(min=1, max=100)] = 20,
+    notes: Annotated[
+        bool, typer.Option("--notes", help="Include sanitized task and progress notes.")
+    ] = False,
+    save: Annotated[
+        bool, typer.Option("--save", help="Write .continuum/history/shared.jsonl.")
+    ] = False,
+) -> None:
+    """Preview current task events as JSONL. Message bodies are always omitted."""
+    try:
+        body = store(create=False).export_history(limit=limit, notes=notes, save=save)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    if save:
+        typer.echo("Saved .continuum/history/shared.jsonl locally. Review before sharing.")
+    else:
+        typer.echo(body, nl=False)
+
+
+@app.command()
+def capture(
+    provider: Annotated[str | None, typer.Argument(help="Defaults to both providers.")] = None,
+    json_output: Annotated[bool, typer.Option("--json", help="Print JSON for scripts.")] = False,
+) -> None:
+    """Inspect captured handoffs and incomplete turns for the current task."""
+    providers = (validate_provider(provider),) if provider is not None else ("codex", "claude")
+    try:
+        rows = store(create=False).capture(providers)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    if json_output:
+        typer.echo(json.dumps([asdict(row) for row in rows]))
+    else:
+        render_capture(rows)
+
+
+@app.command()
+def handoff(
+    provider: Annotated[
+        str | None, typer.Argument(help="Defaults to the preferred provider.")
+    ] = None,
+    no_history: Annotated[bool, typer.Option("--no-history")] = False,
+    budget: Annotated[int | None, typer.Option(min=4096, max=32768)] = None,
+) -> None:
+    """Preview a provider-specific handoff without saving a revision."""
+    if provider is not None:
+        validate_provider(provider)
+    try:
+        typer.echo(
+            store().preview(provider, budget=budget or settings().budget, no_history=no_history)
+        )
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+
+
+@app.command()
+def hooks(
+    provider: str,
+    install: Annotated[bool, typer.Option("--install")] = False,
+    status_line: Annotated[bool, typer.Option("--status-line")] = False,
+    warn_at: Threshold = None,
+) -> None:
+    """Print opt-in project hook settings. Review and merge manually."""
+    validate_provider(provider)
+    if status_line and provider != "claude":
+        raise typer.BadParameter("Use --status-line with claude only.")
+    warn_at = warn_at or (settings().warn_at if status_line else 80)
+    if not install:
+        typer.echo(hook_settings(provider, status_line=status_line, threshold=warn_at))
+        return
+    state = store()
+    if not state.ignored():
+        typer.echo("Add .continuum/ to Git exclusions before installing hooks.", err=True)
+        raise typer.Exit(1)
+    try:
+        path = install_hooks(state.root, provider, status_line=status_line, threshold=warn_at)
+    except (OSError, ValueError):
+        typer.echo(
+            "Cannot create settings. Check paths or merge existing hooks manually.", err=True
+        )
+        raise typer.Exit(1) from None
+    typer.echo(f"Created {path}. Review native trust prompts before use.")
+
+
+@app.command(hidden=True)
+def hook(provider: str) -> None:
+    """Read one native JSON hook from stdin, returning no permission directives."""
+    try:
+        root = project_root(Path.cwd())
+        raw = sys.stdin.buffer.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise ValueError("Oversized hook")
+        event = parse_hook(provider, root, raw)
+        state = Store(root)
+        if not state.exists or not state.ignored():
+            raise ValueError("Initialize private project state first")
+        state.initialize()
+        state.record(event)
+    except (ValueError, RecursionError, OSError, sqlite3.Error):
+        typer.echo(
+            "Continuum could not journal this hook. Inspect state before switching.", err=True
+        )
+        raise typer.Exit(1) from None
+    typer.echo(json.dumps({}))
+
+
+@app.command("next")
+def next_action(text: str) -> None:
+    """Save a concise next step for the current task."""
+    try:
+        store().next_step(text)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+
+
+@app.command()
+def checkpoint(
+    note: str,
+    reviewed: Annotated[
+        bool,
+        typer.Option(
+            "--reviewed",
+            help="Acknowledge earlier interruptions after stopping agents and inspecting work.",
+        ),
+    ] = False,
+) -> None:
+    """Save a Git snapshot and a short user report for the next handoff."""
+    try:
+        store().save_checkpoint(note, reviewed=reviewed)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    typer.echo("Checkpoint saved locally.")
+
+
+@app.command()
+def recover(
+    provider: str,
+    share: Annotated[bool, typer.Option("--share")] = False,
+    model: Annotated[str | None, typer.Option(help="Replacement model preference.")] = None,
+    no_history: Annotated[
+        bool, typer.Option("--no-history", help="Omit conversation excerpts.")
+    ] = False,
+    budget: Annotated[int | None, typer.Option(min=4096, max=32768)] = None,
+) -> None:
+    """Prepare a fresh session after expiry or model unavailability. Never replays work."""
+    validate_provider(provider)
+    if not share:
+        typer.echo(
+            "Stop agents and inspect work. Pass --share to prepare a fresh session.", err=True
+        )
+        raise typer.Exit(1)
+    transfer_warning(provider)
+    try:
+        body = store(create=False).recover(
+            provider, model=model, budget=budget or settings().budget, no_history=no_history
+        )
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(
+        "Open a fresh native session in this project. Check model availability, "
+        "select the model and review the text before pasting. No prompt replayed.",
+        err=True,
+    )
+    typer.echo(body)
+
+
+@app.command("export")
+def export_handoff(
+    provider: str, revision: Annotated[int, typer.Argument(min=1, max=2**63 - 1)]
+) -> None:
+    """Save a verified revision to the private .continuum/HANDOFF.md file."""
+    validate_provider(provider)
+    try:
+        store(create=False).export_revision(provider, revision)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    typer.echo("Saved .continuum/HANDOFF.md locally. Review before sharing.")
+
+
+@app.command()
+def verify(provider: str, revision: Annotated[int, typer.Argument(min=1, max=2**63 - 1)]) -> None:
+    """Check a prepared revision against local history and Git before pasting."""
+    validate_provider(provider)
+    try:
+        state = store(create=False)
+        if not state.exists:
+            raise ValueError("No handoff in this project. Run continuum init.")
+        state.verify_revision(provider, revision)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"{provider} revision {revision} matches local history and Git metadata.")
+
+
+@app.command()
+def prepare(
+    provider: str,
+    share: Annotated[bool, typer.Option("--share")] = False,
+    no_history: Annotated[
+        bool, typer.Option("--no-history", help="Omit conversation excerpts.")
+    ] = False,
+    reviewed: Annotated[bool, typer.Option("--reviewed")] = False,
+    budget: Annotated[int | None, typer.Option(min=4096, max=32768)] = None,
+    check_codex: Annotated[
+        bool, typer.Option("--codex-usage", help="Check Codex usage online before exporting.")
+    ] = False,
+    warn_at: Threshold = None,
+) -> None:
+    """Save and print a manual transfer for review. Never starts an agent."""
+    validate_provider(provider)
+    if not share:
+        typer.echo("Use handoff to preview. Pass --share to export for this provider.", err=True)
+        raise typer.Exit(1)
+    prefs = settings()
+    budget = budget or prefs.budget
+    warn_at = warn_at or prefs.warn_at
+    transfer_warning(provider)
+    if check_codex:
+        report_usage(asyncio.run(probe()), warn_at, err=True)
+    try:
+        typer.echo(
+            store().handoff(provider, budget=budget, reviewed=reviewed, no_history=no_history)
+        )
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+
+
+if __name__ == "__main__":
+    app()

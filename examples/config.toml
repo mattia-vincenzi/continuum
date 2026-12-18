@@ -1,0 +1,31 @@
+# TARGET config sample. Starter stores selections in SQLite; this TOML is not yet consumed.
+[general]
+preferred_provider = "codex"
+auto_switch = true
+allow_paid_api = false
+cross_provider_context = false
+
+[providers.codex]
+enabled = true
+model = "default"
+reasoning_effort = "high"
+
+[providers.claude]
+enabled = true
+model = "default"
+
+[routing]
+fallback_order = ["codex", "claude"]
+# P1: use threshold only for authoritative, fresh quota observations
+switch_threshold_percent = 90
+
+[history]
+store_locally = true
+handoff_budget_bytes = 12288
+
+[checkpoints]
+auto_commit = false
+
+[ui]
+theme = "auto"
+show_logo = true

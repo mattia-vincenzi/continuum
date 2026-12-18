@@ -1,0 +1,175 @@
+# Provider discovery — M0
+
+Initial research pointers (18 December 2026; verify against the installed versions). These are documentation references, not verification on Mattia's computer.
+
+## Codex
+
+- CLI reference: https://learn.chatgpt.com/docs/developer-commands
+- App Server: https://learn.chatgpt.com/docs/app-server
+- Official overview: https://developers.openai.com/codex/
+
+The public docs describe JSON output for scripted exec mode, exec resume by session identifier, App Server model discovery and rate-limit read/update methods. Examples are not guarantees of support or authentication for the locally installed version. App Server may offer a more appropriate interactive control and approval flow than exec. Validate schemas from official tooling and account state; do not infer availability from elapsed time.
+
+## Claude Code
+
+- CLI reference: https://code.claude.com/docs/en/cli-reference
+- Sessions and how the CLI works: https://code.claude.com/docs/en/how-claude-code-works
+- Programmatic interface: https://code.claude.com/docs/en/headless
+- Agent SDK docs: https://platform.claude.com/docs/en/agent-sdk/overview
+
+Official session guide describes native session persistence and resume by ID. Verify installed CLI support for print/stream-json, model selection, permission flow and any structured quota result. Do not depend on undocumented local transcript formats or private endpoints. If Claude cannot expose a reliable quota signal in chosen mode, leave quota UNKNOWN and document the limitation.
+
+## Discovery checklist (owner's Mac; unverified)
+
+- [ ] Versions: codex --version, claude --version, git --version.
+- [ ] Supported CLI flags and help; record transport and version.
+- [ ] Subscription authentication and effective cost mode, without recording secret values.
+- [ ] Minimal benign prompt with consent; capture sanitized sample events.
+- [ ] Native session ID, supported resume/change model, stale session behavior.
+- [ ] Permission prompt handling, cancellation, child-process termination.
+- [ ] Quota categories/reset fields and authoritative failover signal.
+- [ ] Model discovery or manual IDs; reasoning effort only when supported.
+- [ ] Verify sharing context explicitly and test bidirectional handoff.
+- [ ] Record known limitations and decide transport before implementation.
+
+## 2026-12-18 · macOS arm64 observation and transport decision
+
+Git 2.54.0, codex-cli 0.178.0, Claude Code 2.1.352. Local version/help
+and login status probes only. Codex reported ChatGPT. Claude reported no
+login inside the sandbox and claude.ai / firstParty / Team outside it.
+Never infer billing or authentication failure from sandbox isolation.
+No model requests, purchases, login changes or real transcripts.
+
+- Codex exec supports --json, --model and resume SESSION_ID. The local
+  app-server generate-json-schema output includes ThreadStartParams,
+  TurnStartParams, account rate limits (including nullable credits) and
+  TurnCompletedNotification. Keep usageLimitExceeded distinct from
+  rateLimitExceeded, unauthorized and modelNotFound. No validated fallback
+  signal yet. Prefer [App Server](https://learn.chatgpt.com/docs/app-server)
+  stdio for future supervised approvals over unattended exec.
+- Claude help exposes --model, --resume, --session-id and print stream-json.
+  Print mode is not proof of interactive approval parity. Use the user's
+  native binary and login, respecting [authentication restrictions](https://code.claude.com/docs/en/legal-and-compliance).
+  No verified overage exclusion or quota classifier for either provider.
+- First transport for personal use is opt-in synchronous command hooks on
+  independently operated native TUIs. [Codex hooks](https://learn.chatgpt.com/docs/hooks)
+  use session_id, turn_id, model. [Claude hooks](https://code.claude.com/docs/en/hooks)
+  use session_id and prompt_id. UserPromptSubmit.prompt and Stop.last_assistant_message
+  are shared. Require stable IDs, ignore transcript paths, no approval replies,
+  no injection into developer context. These contracts are documented, only
+  simulated locally so far. Manual user-level transfer avoids automatic dispatch.
+
+## 2026-12-18 · live smoke follow-up
+
+Owner authorized a harmless subscription roundtrip. In an isolated Git tree
+with local hook files and ignored state, Codex 0.178.0 App Server over stdio
+accepted initialize/initialized, config/read, hooks/list, account/read
+(refreshToken false), account/rateLimits/read. Observed ChatGPT, standard
+OpenAI endpoint, ordinaryUsageAllowed true, hasCredits and unlimited false.
+A separate disposable test harness opened an ephemeral read-only thread with
+untrusted approval policy, checked the returned cwd, sandbox and provider,
+recorded the prompt before turn/start and verified a matching agentMessage
+in item/completed and successful turn/completed. The only model response
+requested was "maple". Store.record persisted the verified response and
+prepare claude --share created revision 1. No tool approvals given.
+The local correlation key smoke-1 is not a native turn ID. No resume tested.
+
+hooks/list returned zero hooks despite .codex/hooks.json existing. Codex
+[project hooks](https://learn.chatgpt.com/docs/hooks) require a trusted
+project layer and reviewed hooks. No trust/config changes made. Never infer
+delivery from file creation. Prefer App Server events for supervised Codex
+and avoid double ingest with hooks. The packaged probe is metadata only.
+
+Claude Team auth status does not establish whether the organization enabled
+[usage credits](https://support.claude.com/en/articles/12005970-manage-usage-credits-for-team-and-seat-based-enterprise-plans).
+No Claude prompt dispatched pending verification. No switch claimed.
+
+## 2026-12-18 · return completed (supersedes pending Claude test above)
+
+Ordinary subscription use is the target. No owner privileges required.
+The official [Claude usage dashboard](https://claude.ai/settings/usage)
+showed included headroom for a tiny text test. Native CLI confirmed first-party
+subscription login. No alternate auth environment detected. This observation
+was specific to the trial. It cannot certify permanent overage exclusion.
+[Individual plans](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)
+can also have credits enabled. Never infer a spending policy from membership.
+
+Test only, in a reviewed disposable repository. Claude 2.1.352 in
+[subscription print mode](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)
+used stdin, JSON result, sonnet alias, empty tools, strict MCP configuration,
+local settings only and manual permission mode. Verified generated settings
+before dispatch. Print mode skips the workspace trust dialog and is unsuitable
+as a general replacement for interactive coding approvals. Both hooks fired
+with matching native prompt IDs. Revision 1 prompted "maple cedar". A separate
+read-only ephemeral Codex thread received revision 2 with a reversal task
+and answered "cedar maple". Same tree and logical ID throughout. No full
+transcripts copied. The scripts supplied explicit text-only instructions.
+
+## 2026-12-18 · usage warnings and timed Codex turn
+
+- The [Claude Code status line](https://code.claude.com/docs/en/statusline)
+  accepts a project command and provides optional rate_limits.five_hour,
+  seven_day and spend_limit used_percentage. Tested on simulated stdin only.
+  No inference from context_window, cost estimates or elapsed time.
+- Local Codex 0.178.0 GetAccountRateLimitsResponse schema exposes optional
+  individualLimit.used, unit (legacy default credit), limit, remainingPercent
+  and spendControlReached under rateLimits. Ignore unlimited cap percentages.
+  Historical usage does not establish a current charge. Only the single
+  compatibility bucket is displayed. The warning threshold is local policy.
+- [Codex App Server](https://learn.chatgpt.com/docs/app-server) turn/start
+  and turn/interrupt tested with simulated stdio on an already initialized
+  thread. Requests for approval stop the run without any affirmative reply.
+  Confirmation of interrupted status, interactive approval handling and
+  managed live initialization still require verification.
+
+## 2026-12-18 · supervised startup simulation
+
+The fixture now uses one timed stream from initialize through completion.
+The local 0.178.0 ThreadStartParams and ThreadStartResponse schemas support
+approvalsReviewer=user and an ephemeral read-only thread. The fixture
+requires OpenAI, the expected cwd, untrusted approval policy, no sandbox
+network, empty history, idle status and a previously unseen thread ID.
+The default model preference stays independent of the reported model.
+
+Before opening a thread, reject unknown ordinary use, missing spend-control
+state, credits, individual limits and reported exhaustion. This conservative
+fixture policy may block normal plans. A snapshot cannot guarantee future
+billing, prevent an account change or rule out endpoint overrides. No CLI
+dispatch is enabled. Git comparison checks HEAD and status paths only.
+The runner accepts fixture executables internally and assumes a reviewed
+environment. Live startup, native approvals, detached processes and
+subscription-only enforcement remain unverified.
+
+## 2026-12-18 · supervised Claude fixture
+
+The [CLI reference](https://code.claude.com/docs/en/cli-reference) documents
+a UUID for --session-id. The [programmatic interface](https://code.claude.com/docs/en/headless)
+returns a session_id in JSON. The fixture requests a new UUID, passes the
+selected model unless default, and writes the staged text through stdin.
+A successful exit and result must agree with the hook pair, including
+session identity, prompt ID across hooks and sanitized final text.
+The model reported by the hooks stays unknown. The tests use a conservative
+simulated result shape with is_error=false and an empty permission_denials
+list. Validate those fields and the UUID combination before any live use.
+
+The supervised runner accepts a test executable only through internal code.
+No automatic Claude launch is exposed. Print mode, even with no tools in
+the simulation, cannot establish native trust, billing or approval parity.
+The fixture's file changes model continuity across a dirty tree and are
+made by test code. They do not prove Claude permission handling.
+
+## 2026-12-18 · Codex hook discovery without a turn
+
+Codex CLI 0.178.0 App Server reported no project hooks in a new disposable
+Git repository before and after installing Continuum's project hook file.
+The project remained untrusted. The first sandboxed launch failed before
+initialize. The authorized retry ran initialize, initialized and hooks/list
+without requesting account or usage data. No trust changes or model turns.
+
+The local 0.178.0 HooksListResponse schema exposes handlerType, command,
+enabled, trustStatus and sourcePath. The diagnostic now compares the expected
+synchronous commands from the current Continuum installation. A different
+command with the same event name cannot count as a matching hook. Positive
+enumeration for user-reviewed project hooks still needs verification. Codex
+loads project hooks from trusted project layers and uses /hooks to review
+the current definitions. See the [official hook guide](https://learn.chatgpt.com/docs/hooks).

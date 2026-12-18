@@ -1,0 +1,113 @@
+"""POSIX worktree exclusion for supervised, non-detaching transports."""
+
+from __future__ import annotations
+
+import fcntl
+import os
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from continuum.store import Store
+
+
+@contextmanager
+def exclusive(root: Path) -> Iterator[None]:
+    # Separate from the brief journal lock on .continuum itself.
+    fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("Worktree busy. Wait for the supervised process to stop.") from exc
+        yield
+    finally:
+        os.close(fd)
+
+
+def group_exists(group: int) -> bool:
+    if group <= 1:
+        raise ValueError("Invalid process group. Inspect local state.")
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+# The child cannot start the transport before its group is durably recorded.
+# On supervisor death before authorization, EOF aborts the launch.
+_GATE = """
+import os, sys
+if os.read(0, 1) != b'1':
+    sys.exit(125)
+os.execv(sys.argv[1], sys.argv[1:])
+"""
+
+
+def stop(process: subprocess.Popen[bytes]) -> None:
+    # Only signal a group while its original, unreaped leader is ours.
+    if process.poll() is None:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=2)
+    deadline = time.monotonic() + 0.5
+    while group_exists(process.pid):
+        if time.monotonic() >= deadline:
+            raise ValueError("Process group still present. Inspect before recovery.")
+        time.sleep(0.025)
+
+
+class StartupRejected(ValueError):
+    """Policy refused the connection before opening any thread."""
+
+
+@contextmanager
+def supervised(
+    state: Store, argv: list[str], *, provider: str, prompt: str
+) -> Iterator[subprocess.Popen[bytes]]:
+    """Internal transport primitive. Callers must verify policy before entering."""
+    if not argv or not Path(argv[0]).is_absolute():
+        raise ValueError("Expected an absolute executable path.")
+    with exclusive(state.root):
+        if state.snapshot().get("process_group"):
+            raise ValueError("Interrupted run. Inspect work and save a reviewed checkpoint.")
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-S", "-c", _GATE, *argv],
+            cwd=state.root,
+            start_new_session=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            with process:
+                assert process.stdin is not None
+                try:
+                    state.begin_run(process.pid, provider, prompt)
+                    process.stdin.write(b"1")
+                    process.stdin.flush()
+                    yield process
+                    if process.poll() != 0:
+                        raise ValueError("Process did not finish successfully. Inspect work.")
+                finally:
+                    stop(process)
+        except StartupRejected:
+            state.reject_run(process.pid)
+            raise
+        state.end_run(process.pid, provider)

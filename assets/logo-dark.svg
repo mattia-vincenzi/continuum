@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="300" viewBox="0 0 1000 300" role="img" aria-labelledby="title">
+<title id="title">Continuum — Switch agents. Keep building.</title>
+<defs><linearGradient id="brand" x1="0%" y1="0%" x2="100%" y2="100%"><stop stop-color="#667CFA"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient></defs>
+<rect width="1000" height="300" rx="32" fill="#11141C"/>
+<g transform="translate(36 57) scale(1.05)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M88 89C64 57 54 41 36 41C12 41 3 61 3 89C3 117 17 137 40 137C59 137 73 117 88 89C104 61 118 41 141 41C164 41 178 61 178 89C178 117 164 137 141 137C118 137 104 117 88 89" stroke="url(#brand)" stroke-width="16"/>
+<path d="M88 89C104 61 118 41 141 41" stroke="#11141C" stroke-width="24"/>
+<path d="M88 89C104 61 118 41 141 41" stroke="#B6C0FF" stroke-width="15"/>
+</g>
+<text x="260" y="143" fill="#F1F5F9" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="76" font-weight="700" letter-spacing="10">CONTINUUM</text>
+<text x="265" y="197" fill="#A1AABB" font-family="DejaVu Sans Mono, Menlo, monospace" font-size="26">Switch agents. Keep building.</text>
+</svg>

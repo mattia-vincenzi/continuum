@@ -1,0 +1,86 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img alt="Continuum — Switch agents. Keep building." src="assets/logo-light.svg" width="600">
+  </picture>
+</p>
+
+<p align="center">
+  <strong>macOS · Python 3.12+ · Local SQLite</strong><br>
+  <a href="docs/COMMANDS.md">Command guide</a> ·
+  <a href="docs/SECURITY.md">Privacy</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a>
+</p>
+
+Continuum helps you pick up a coding task in **Codex CLI** or **Claude Code**.
+It keeps the goal, checkpoints, model preferences and recent conversation
+in the same Git worktree. Both agents see the files you already changed.
+
+> **Experimental · Manual handoff**\
+> You review the context, open the next agent and choose its model.
+> Automatic switching has only been tested with simulated providers.
+
+## Install
+
+You'll need Git, [uv](https://docs.astral.sh/uv/getting-started/installation/)
+and both native CLIs signed in separately. From this checkout, run
+
+```bash
+uv tool install --python '>=3.12' .
+continuum doctor
+```
+
+## Try a handoff
+
+**1. Start in a trusted Git project.** Add `.continuum/` to your Git
+exclusions before saving anything. Each worktree has its own private journal.
+
+```bash
+continuum init
+continuum task "Fix the CSV importer for dates with missing years"
+```
+
+To capture prompts and final answers, [set up the optional hooks](docs/COMMANDS.md)
+before starting the agent. Without hooks, use checkpoints to record progress.
+
+**2. Work in Codex.** Once you stop the agent and check the files, record
+what happened. For example, if one test still fails, run
+
+```bash
+continuum checkpoint "Parser updated. The leap-day test still fails."
+continuum next "Check the missing-year rule and rerun the date tests"
+continuum handoff claude
+continuum prepare claude --share
+```
+
+**3. Continue in Claude Code.** Review the printed text for accuracy and
+secrets, then paste it into a fresh Claude session in the same project.
+`--share` saves and prints a local revision. It sends nothing.
+Add `--no-history` to omit conversation excerpts from a transfer.
+To switch back, stop Claude, update the checkpoint and preview with
+`continuum handoff codex`. Then run `continuum prepare codex --share`.
+If hooks captured a previous Codex handoff and its reply, the preview
+focuses on messages recorded since that snapshot. Keep important decisions
+in the checkpoint because conversation excerpts are limited.
+
+## Keep track
+
+| Command | What it does |
+| --- | --- |
+| `continuum` | Open the offline project menu |
+| `continuum status` | Show the current task and next step |
+| `continuum capture` | Check which handoffs have a recorded prompt and reply |
+| `continuum verify claude 1` | Check revision 1 against local history and Git before pasting |
+| `continuum recover codex --share` | Prepare a fresh session after expiry |
+| `continuum export claude 1` | Save a verified Markdown copy in `.continuum/` |
+| `continuum history` | Review recorded activity |
+| `continuum export-history` | Preview current task metadata as JSONL |
+| `continuum usage --watch --bell` | Check Codex usage online every five minutes and warn at 80% |
+| `continuum hooks claude --status-line` | Preview optional Claude usage warnings |
+| `continuum config` | Show the warning threshold and handoff size limit |
+
+Usage warnings depend on provider data. Check your account settings before
+continuing if extra usage could incur charges.
+
+[Installation help](docs/INSTALLATION.md) · [Development setup](START_HERE.md) ·
+[Current limitations](docs/DEVELOPMENT_STATE.md)

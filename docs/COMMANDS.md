@@ -1,0 +1,293 @@
+# Native hook workflow · experimental
+
+Continuum records local events and prepares text for manual transfer. You
+control both native CLIs and their permissions. No model is called by Continuum.
+Only use trusted projects. Start with a disposable Git worktree.
+
+1. Install the CLI as described in INSTALLATION.md, or use the absolute path
+   to this checkout's .venv/bin/continuum from the target project.
+2. Ensure Git ignores `.continuum/` before storing any data. Keep generated
+   hook settings local too, as they reference your Python installation.
+3. Review the JSON printed by `continuum hooks codex` and `continuum hooks claude`.
+   To create missing settings explicitly run the following in the project.
+
+```bash
+continuum doctor --auth
+continuum init
+continuum hooks codex --install
+continuum hooks claude --install
+continuum task "Finish the second parser and verify both fixtures"
+```
+
+The installer creates .codex/hooks.json or .claude/settings.local.json only
+when absent. For existing settings merge the two event lists manually, keeping
+other hooks. Review native trust prompts. Restart the native tools as needed.
+Remove just the added entries to disable capture. Moving the Python environment
+requires updating the commands. Never commit machine-specific settings.
+
+4. Use one native CLI at a time. Check `continuum history` after a benign
+   turn. Stop the agent and its children before handing off. Confirm the
+   actual files and tests. Add a next step when the last response is incomplete.
+
+```bash
+continuum next "Run the parser tests and inspect the failing fixture"
+continuum handoff claude
+continuum prepare claude --share
+```
+
+5. Review the printed text for sensitive content and accuracy. Paste it as
+   a user prompt in a **fresh** native Claude session in the same tree. Set
+   the desired model in the native UI. `continuum model claude MODEL` and
+   `continuum model codex MODEL` persist preferences only. To return, stop
+   Claude, then run `continuum prepare codex --share` and repeat in Codex.
+
+Each prepare stores a local revision and event watermark. It does not confirm
+delivery or resume a native session. Budget defaults to 12288 UTF-8 bytes
+(`--budget` range 4096–32768). Includes branch/HEAD, dirty paths, task,
+next step and up to six recent excerpts since the latest explicit task.
+A new task starts a context boundary and retains local history. A missing
+Stop marks uncertainty. Only after inspecting pending operations use
+`--reviewed` for that export. It does not clear uncertainty or replay work.
+Redaction is best effort. Git exclusions do not protect files from local tools.
+Avoid secrets in prompts, filenames and CLI arguments.
+
+No-argument TTY menu, init, status, history, task, next, model, prefer,
+doctor, hooks, handoff, verify and prepare are available. Managed start/resume,
+switch and automated fallback are pending.
+
+## Preview a return to a specific agent
+
+```bash
+continuum handoff codex --budget 8192
+continuum prepare codex --share --budget 8192
+```
+
+Preview uses the named destination or your preferred provider if omitted.
+The menu also lets you choose the destination. Preview leaves the saved
+revision and provider preference unchanged. Compare the prepared text
+again if the worktree or journal changed.
+
+For each provider, Continuum looks for an earlier prepared revision in the
+current task. Its exact text must appear in that provider's captured prompt,
+optionally followed by a newline and more instructions. A matching later
+assistant event must also exist. Preparing a revision alone, editing the
+body, or an unanswered prompt cannot advance the reference.
+
+On return, the header identifies the previous revision and its local event
+number. Conversation excerpts start after that snapshot, including updates
+between preparation and pasting. Without a match, Continuum uses recent
+messages from the current task. Both modes show at most six excerpts, newest
+first, subject to the byte budget. The objective, current user checkpoint,
+next step and Git evidence are refreshed on every transfer. Save critical
+decisions in a checkpoint before switching. A fresh native session has no
+automatic access to earlier excerpts or hidden reasoning.
+
+## Check handoff capture
+
+Run `continuum capture` or choose `c` in the menu to inspect both providers
+offline. Use `continuum capture claude --json` for one provider and a JSON
+array. The report shows the latest prepared revision, whether its matching
+prompt and later reply were recorded, and the latest paired revision used
+for conversation updates. Counts cover unmatched prompts, unmatched replies
+and replies recorded before their prompts in the current task.
+
+A reviewed checkpoint keeps capture gaps visible. If a revision has no
+matching prompt, check that you pasted the prepared text into the intended
+provider and review its native hook settings and project trust. If a prompt
+has no later reply, inspect the native session and worktree before deciding
+how to continue. The report reflects local journal evidence. It omits
+message text, model names and native identifiers. An orphan reply is counted
+where it arrived until its prompt can establish the task association.
+
+## Limit shared context
+
+Use `continuum handoff --no-history` for a reduced preview. Repeat the flag
+on the actual transfer, for example `continuum prepare claude --share --no-history`
+or `continuum recover codex --share --no-history`. It applies to one command.
+Conversation excerpts are omitted. The objective, task status, selected model
+preference, user checkpoint, next step and Git evidence remain visible.
+If the objective came from a hook, save an explicit goal with `continuum task`
+first. That starts a new task boundary and resets the checkpoint and next step.
+
+## Preview and save current task history
+
+```bash
+continuum export-history
+continuum export-history --notes --limit 10
+continuum export-history --notes --limit 10 --save
+```
+
+By default stdout contains one JSON object per line for the most recent
+20 eligible events, oldest first. Use `--limit` from 1 to 100. Rows contain
+local event ID, UTC timestamp, kind and provider when applicable. Prompt
+and assistant rows show activity only. Message bodies, native identifiers,
+Git evidence and run details stay out of this projection. An assistant
+response linked to a prompt from an earlier task is excluded.
+
+`--notes` adds user-written task, checkpoint and next-step text, redacted
+on a best-effort basis and clipped to 1000 UTF-8 bytes per note. Inspect
+each export for sensitive information. `--save` regenerates
+`.continuum/history/shared.jsonl` from current SQLite data. Preview again
+if the task changed. Move manually edited copies aside first. Exclude
+`.continuum/` from Git. The file stays local and is never automatically
+attached to a handoff. A new task leaves the previous file in place until
+you explicitly save again.
+
+## Check a prepared handoff
+
+Before pasting revision 3 into Claude, run `continuum verify claude 3`.
+Use the provider and number from your own prepared text. Exit code 0 means
+the latest prepared revision matches the local event watermark and Git
+metadata at check time. If verification fails, inspect changes and prepare
+a fresh revision. Older revisions made before fingerprinting need regeneration.
+
+The comparison covers branch, HEAD, staged object IDs, status paths and
+dirty entry metadata including inode, size and nanosecond timestamps.
+The local fingerprint stays out of the shared prompt. Touching a file can
+invalidate a revision. Ignored files, nested submodule contents and changes
+after verification are outside the guarantee. No file content comparison
+or clipboard inspection is performed. Git must be available for verification.
+
+## Recover a session or change an unavailable model
+
+Stop the native agent and inspect your files. For an expired session, run
+`continuum recover codex --share`. For an unavailable Claude model, run
+`continuum recover claude --model MODEL_ID --share` with an ID available
+in your account. Both forms work with either provider. Use `--budget` as
+with prepare. Confirm the model in the native UI and paste the reviewed
+text into a new session in this worktree.
+
+Recovery preserves the logical session, task, checkpoint, next step and
+recent excerpts. It records a local revision and optionally changes that
+provider's preference in a single transaction. An error rolls both changes
+back. The command never retries a prompt or clears a paused task. Inspect
+unmatched prompts before using `continuum checkpoint "verified progress"
+--reviewed`. A process group still present blocks recovery.
+
+The user identifies expiry or unavailability during normal use. In tests,
+`status` also suggests the matching command for a simulated pause. The
+suggestion does not establish a provider error or a billing policy.
+
+## Save a private Markdown copy
+
+Run `continuum export claude 3` using the provider and revision from
+`continuum status`. This checks freshness and writes the exact prepared
+body to `.continuum/HANDOFF.md` with owner-only permissions. Git must
+ignore the state, output and temporary file. The file is a snapshot.
+Verify again before sharing and regenerate after changes. A previously
+generated copy can be replaced. Move edited copies aside first. Anyone
+with project access as your user, including native agents, may read it.
+
+## Optional Codex diagnostics
+
+- `continuum doctor --codex-usage` explicitly requests current account data
+  from Codex App Server. Percentages are used amounts. Missing fields are
+  unknown. No raw RPC messages or account details are stored. No model turn.
+- `continuum doctor --codex-hooks` checks whether App Server lists the
+  synchronous Continuum UserPromptSubmit and Stop commands generated
+  by the current installation in the worktree root's `.codex/hooks.json`.
+  It reports whether the commands are enabled and trusted. This check
+  skips the login and usage probes. Use `continuum capture codex` to check
+  whether prompts and replies were actually recorded.
+- If the file exists but the hooks are missing from the list, check the
+  project trust setting and open `/hooks` in Codex to review the individual
+  commands. If they differ, compare with `continuum hooks codex` and review
+  the Python path. Review changes manually before re-enabling a hook.
+  Custom wrappers and hooks from other config layers are outside this check.
+- Both flags can be combined. They report their results independently.
+  Permissions or configuration issues can produce unknown. A hook result
+  provides no account or spending information.
+
+SQLite v3 links a recorded prompt to a prepared revision if the target and
+entire exported text match. Append any additional instruction on a new line.
+The journal retains the sanitized suffix and references the stored body.
+Edited or wrong-target handoff blocks are omitted from recent evidence.
+Status shows the last matching prompt, which does not prove model execution.
+Earlier exports remain intact without inferred delivery records.
+
+## Checkpoints and reviewed recovery
+
+After stopping both native agents and inspecting the files, record a concise
+report. Menu option 8 saves a checkpoint and option 9 prepares a manual
+transfer after confirmation. The commands below work without a TTY.
+
+```bash
+continuum checkpoint "First parser done. pytest reported two failures in test_dates."
+continuum next "Check date parsing before changing the second parser"
+continuum prepare claude --share
+```
+
+The latest report for this task travels with the handoff. Earlier snapshots
+remain in history. Reports are user statements. Git snapshots contain HEAD,
+branch and changed paths. They cannot restore files or verify test results.
+
+If a prompt lacks a final answer, inspect all pending operations, confirm
+all agents and children stopped and review Git status before running
+`continuum checkpoint --reviewed "Describe what was verified and what remains"`.
+This acknowledges **all** earlier unresolved prompts in the worktree and
+returns the task to pending. It preserves the journal and never retries.
+Recovery requires readable Git status. A live supervised group blocks it.
+In contrast, `prepare --reviewed` permits a single uncertain manual export.
+The supervisor is internal and has only run simulated transports. Native
+CLIs you start yourself operate independently of the worktree lock.
+
+## Switch warnings
+
+Use a second terminal for the optional Codex monitor. No model prompt is
+sent. Each check starts a local App Server metadata probe. Stop with Ctrl+C.
+
+```bash
+continuum usage
+continuum usage --watch --warn-at 80 --bell
+continuum prepare claude --share --codex-usage
+```
+
+The default is 80 percent used in either reported window or a finite spending
+cap. Override with 1–100. The menu's u action checks once online. Watch checks
+every five minutes and stops on a completely unknown result, denied ordinary
+usage or a reported spend block. A terminal bell is optional, depends on
+terminal preferences and only sounds on a new warning or switch suggestion.
+A positive individual spend amount triggers a billing reminder even below
+the threshold. This is a period total and may include other sessions.
+Available credits alone never establish current spending.
+
+Every manual export reminds you to check the destination account before
+sending. The reminder and optional online Codex check go to stderr. Only
+the handoff goes to stdout. Opening the menu and ordinary exports stay offline.
+
+For Claude Code, preview the opt-in project settings first.
+
+```bash
+continuum hooks claude --status-line --warn-at 80
+```
+
+If no project settings exist, add `--install` to create the local file with
+both hooks and the status line. Otherwise merge the statusLine entry into
+.claude/settings.local.json yourself after review. Keep any existing custom
+status line unless you intend to replace it. Restart Claude Code if needed.
+Claude supplies its own five-hour and seven-day usage, plus spend cap usage
+when provided. Missing windows show unknown. No raw stdin is saved.
+The display cannot determine the cost of the next message.
+
+Warnings never start a provider or authorize charges. Check the destination
+quota and settings, stop the source and verify the working tree before export.
+
+## Personal settings
+
+Run `continuum config` to print the effective settings offline. To customize
+them, create a UTF-8 TOML file at `~/.config/continuum/config.toml` or
+`.continuum/config.toml` in the project root. Both files are optional.
+Continuum only reads them. Each CLI option overrides its project setting,
+which overrides the global setting.
+
+```toml
+warn_at = 80
+budget = 12288
+```
+
+Use whole numbers from 1 to 100 for the warning percentage and 4096 to
+32768 for the handoff byte budget. The menu reads settings on entry.
+The generated Claude status line embeds the threshold. Update its command
+manually after changing settings. Use a regular file owned by you and
+writable only by you. Unknown keys are rejected. Keep credentials out.
+These settings cannot authorize transfers, launch agents or enable spending.

@@ -1,0 +1,55 @@
+# Continuum — terminal identity
+
+**Switch agents. Keep building.**\
+One project. One memory. Multiple agents.
+
+Original infinity-shaped mark: a continuous loop with a contrasting forward segment, representing stable project context through provider changes. No provider marks used. Assets: SVG wordmarks for dark/light backgrounds and square icon, PNG exports, ASCII logo, and machine-readable palette. Display logo only at startup/help if user permits; fall back to ASCII.
+
+## Palette
+
+| Token | Hex | Role |
+|---|---|---|
+| primary | #667CFA | Brand, active focus |
+| secondary | #8B5CF6 | Brand gradient |
+| dark.background | #11141C | Dark preview background (never forcibly color terminal background) |
+| dark.surface | #1C2230 | Panels |
+| dark.text | #F1F5F9 | On dark background |
+| dark.muted | #A1AABB | Secondary labels on dark |
+| light.text | #172033 | On light background |
+| light.muted | #526078 | Secondary labels on light |
+| light.primary | #394FC6 | Accessible dark indigo for light |
+| success | #22C55E | Success |
+| warning | #F59E0B | Warning/paused |
+| error | #EF4444 | Error |
+| codex | #10B981 | Provider accent |
+| claude | #D97757 | Provider accent |
+
+Colors alone never convey state. Use symbols (✓, !, ×) and labels, or ASCII equivalents. Use terminal ANSI semantic colors as safer light/dark fallback; do not enforce a theme. Respect NO_COLOR, non-TTY output, narrow widths (wrap rows instead of clipping), non-Unicode terminals. Prefer JetBrains Mono/SF Mono as reference; no custom font installation.
+
+## Main screen — first management experience
+
+```text
+ ∞  CONTINUUM                         0.1.0
+ Switch agents. Keep building.
+ ------------------------------------------------
+ Project      ~/Projects/example   [feature/auth]
+ Session      9f7a...               PAUSED
+ Provider     Codex (preferred)
+ Model        default              (not active)
+ Task         Implement refresh token
+ Quota        Codex: unknown | Claude: unknown
+ ------------------------------------------------
+ 1  Start / resume coding
+ 2  Select provider
+ 3  Select model
+ 4  View handoff
+ 5  View activity history
+ 6  Doctor
+ q  Quit
+```
+
+Actual starter menu does not offer a fake launch: it supports task entry, model/provider preferences and history. After adapter integration, make start/resume first option.
+
+When active, compact header: project • active provider • confirmed model • task. During a real handoff, show only verified phases: saving checkpoint, stopping provider, preparing handoff, starting next agent, ready. Distinguish configuration from confirmed running status. Quota percent/reset only from trusted observation; show freshness and unknown.
+
+Management menu only owns terminal while agent is idle; avoid conflicting with native TUI. Explicit CLI commands are noninteractive and suitable for scripts; later support JSON output. Avoid decorative tables, progress bars that imply false certainty and excessive output. Wrap plain text; treat provider messages as literal content (escape Rich markup).
