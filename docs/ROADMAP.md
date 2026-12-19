@@ -21,6 +21,8 @@ Obtain explicit consent before any further live prompt.
 - [x] Reject unsafe database sidecars and configuration links.
 - [x] Retry brief journal contention during event capture and preserve idempotent recording.
 
+- [x] Rich full-screen dashboard, keyboard navigation, scrollable review and verified local export.
+
 ## M2 — first real adapter
 - [x] Implement the internal single-turn adapter contract, fixtures and fake runner. Interactive capabilities remain open below.
 - [ ] Codex structured session with permissions, model selection, streaming and verified resume.
@@ -43,6 +45,7 @@ Obtain explicit consent before any further live prompt.
 - [ ] Verify native expiry signals, real interruption and crash behavior.
 
 - [x] Save user checkpoints with Git evidence and reviewed recovery.
+- [x] Guide interruption review in the offline menu and reject stale checkpoint confirmations.
 - [x] Retain bounded, sanitized staged input after reviewed supervised recovery when capture is missing.
 
 - [x] Check revision, event watermark, staged changes and dirty file metadata before transfer.

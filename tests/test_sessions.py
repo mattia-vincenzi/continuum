@@ -112,3 +112,40 @@ def test_menu_requires_consent_and_can_resume(project, monkeypatch):
     cli.manager()
     assert "Objective: Draft" in project.verify_revision("claude", 2)
     assert project.snapshot()["model_codex"] == "one"
+
+
+@pytest.mark.parametrize("change", ["cancel", "reply", "file", "none"])
+def test_review_interruption_from_menu(project, monkeypatch, change):
+    from continuum import cli
+
+    run("start", "Fix dates", "--share")
+    project.record(Event("codex", "native", "1", "prompt", "unknown", "Unfinished"))
+    path = Path("partial.txt")
+    path.write_text("partial")
+    panel = project.status()
+
+    def answer(question, **kwargs):
+        if question.startswith("All agents"):
+            assert kwargs["default"] == "no"
+            return "no" if change == "cancel" else "yes"
+        if change == "reply":
+            project.record(Event("codex", "native", "1", "assistant", "unknown", "Late"))
+        elif change == "file":
+            path.write_text("updated while reviewing")
+        return "Inspected partial edit"
+
+    monkeypatch.setattr(cli.Prompt, "ask", answer)
+    if change in ("reply", "file"):
+        with pytest.raises(ValueError, match="changed during review"):
+            cli.menu_checkpoint(project, panel)
+    else:
+        cli.menu_checkpoint(project, panel)
+    data = project.snapshot()
+    if change == "none":
+        assert data["task_status"] == "pending"
+        assert data["checkpoint_note"] == "Inspected partial edit"
+        assert "no recorded reply" in run("switch", "claude", "--share")
+    else:
+        assert not data.get("checkpoint_note")
+        if change != "reply":
+            assert data["task_status"] == "uncertain"

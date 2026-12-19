@@ -31,6 +31,20 @@ uv tool install --python '>=3.12' .
 continuum doctor
 ```
 
+Already installed? Run `uv tool install --python '>=3.12' --force .` from
+the updated checkout. See the [installation guide](docs/INSTALLATION.md)
+for PATH setup and existing project hooks.
+
+## Open the dashboard
+
+Run `continuum` in a trusted project with `.continuum/` excluded from Git.
+Use the arrow keys and **Enter**, or press **s** to start, resume or switch.
+Review the prepared prompt, then press **m** for a local file or **b** for
+the macOS clipboard. Both require confirmation. Press **q** to go back or quit.
+
+The [terminal guide](docs/COMMANDS.md#terminal-dashboard) covers shortcuts,
+recovery and usage checks. Opening the dashboard works offline.
+
 ## Try a handoff
 
 **1. Start in a trusted Git project.** Add `.continuum/` to your Git
@@ -78,7 +92,7 @@ Use `continuum export claude 1 --stdout` to print the exact verified prompt.
 
 | Command | What it does |
 | --- | --- |
-| `continuum` | Open the offline project menu |
+| `continuum` | Open the terminal dashboard |
 | `continuum hooks claude --failures` | Preview optional Claude error capture |
 | `continuum status` | Show the current task and next step |
 | `continuum hooks codex --check` | Check the local hook commands, also available for Claude |

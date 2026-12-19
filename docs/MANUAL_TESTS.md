@@ -12,6 +12,32 @@ concurrency, malformed events, routing policy and crash recovery.
 | 3 | Model unavailable, session expired, usage warning or limit | Only when naturally encountered |
 | Blocked | Managed launch, enforced billing, managed resume, automatic fallback | Requires provider guarantees and implementation. No manual command enables these |
 
+## Offline dashboard check
+
+From the checkout run the following in a separate terminal. This creates
+a disposable project. No login, hooks or model calls are needed.
+
+```bash
+CT="$PWD/.venv/bin/continuum"
+trial=$(mktemp -d) && cd "$trial" && git init -q
+printf '%s\n' '.continuum/' >> .git/info/exclude
+"$CT"
+```
+
+1. Move with arrows. Press **s**, enter `Review date parsing`, select Codex,
+   accept the default model and confirm. Check the credit warning.
+2. In the reader, press **m** and confirm. Check the success message,
+   then **q**. On macOS, optionally reopen with **v** and try **b** only
+   if replacing your clipboard is safe.
+3. Press **8** and record `Verified the example`. The old revision should
+   now be blocked under **v**. Return with **q**, press **s**, choose Claude,
+   decline history and confirm. Check the objective and checkpoint.
+4. Return with **q**. Resize to a narrow window. Check **i** and **5**,
+   scroll with arrows or Space and return with **q**. Quit with **q**.
+   Confirm that shell echo, cursor and line editing work. Reopen with
+   `NO_COLOR=1 "$CT"` and check that the preferred provider is Claude.
+5. Exit and close this test terminal. Use a fresh project for native trials.
+
 ## 1. Prepare a clean project
 
 Use a normal account. No team owner privileges are required for local
@@ -165,6 +191,13 @@ A late reply can pair. A gap alone cannot prove cancellation.
 If a prompt lacks a reply or a failure was recorded, check that
 `"$CT" resume --share` refuses. After confirming all processes stopped,
 inspect files and replace the example note with the real outcome.
+
+For the interactive path, open `"$CT"`, choose **8**, check the changed
+paths and capture summary, then close the reader with **q**. Press Enter
+to decline the confirmation. Verify that the task remains uncertain. Choose
+**8** again, review the evidence, close it, confirm the review and save a
+note. Verify that the task is pending. Quit and skip the first command
+below if you already saved the reviewed checkpoint in the menu.
 
 ```bash
 "$CT" checkpoint "Verified only cherry was added. No command remains active." --reviewed

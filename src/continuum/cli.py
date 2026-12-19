@@ -23,7 +23,7 @@ from rich.prompt import Prompt
 from rich.table import Table
 from rich.text import Text
 
-from continuum import __version__
+from continuum import __version__, tui
 from continuum.adapters import (
     configured_hooks,
     hook_events,
@@ -34,8 +34,9 @@ from continuum.adapters import (
 )
 from continuum.codex_probe import Usage, probe
 from continuum.config import Settings, load
+from continuum.context import checkpoint as git_checkpoint
 from continuum.routing import Failure
-from continuum.store import Capture, Store, project_root
+from continuum.store import Capture, ProjectStatus, Store, project_root
 from continuum.usage import Notice, claude_notice, codex_notice
 
 app = typer.Typer(no_args_is_help=False, help="Local AI coding session manager.")
@@ -70,7 +71,7 @@ def config() -> None:
     typer.echo(f"warn_at = {values.warn_at}\nbudget = {values.budget}")
 
 
-def status_panel(state: Store) -> None:
+def status_panel(state: Store) -> ProjectStatus:
     status = state.status()
     data = status.data
     table = Table.grid(padding=(0, 2))
@@ -117,6 +118,40 @@ def status_panel(state: Store) -> None:
             option = " --model MODEL_ID" if reason == Failure.INVALID_MODEL else ""
             table.add_row("Fresh session", Text(f"continuum recover {source}{option} --share"))
     console.print(Panel(table, title="Project status", border_style="blue"))
+    return status
+
+
+def menu_checkpoint(
+    state: Store, panel: ProjectStatus, screen: tui.Dashboard | None = None
+) -> None:
+    review = panel.data["task_status"] == "uncertain" or bool(panel.data.get("process_group"))
+    git = git_checkpoint(state.root)
+    if review:
+        if git == "Git status unknown":
+            raise ValueError("Cannot verify Git status for recovery.")
+        rows = state.capture(("codex", "claude"))
+        if screen:
+            with console.capture() as result:
+                render_capture(rows)
+            screen.view("Interruption evidence", git + "\n" + Text.from_ansi(result.get()).plain)
+            console.clear()
+        else:
+            console.print(Text(git))
+            render_capture(rows)
+        console.print(
+            "Inspect files and command results. Recovery marks the task pending. "
+            "No command will be replayed."
+        )
+        if (
+            Prompt.ask(
+                "All agents stopped and changes reviewed?", choices=["yes", "no"], default="no"
+            )
+            != "yes"
+        ):
+            return
+    note = Prompt.ask("Verified progress, tests or errors (no secrets)")
+    state.save_checkpoint(note, reviewed=review, expected=(panel, git))
+    console.print("Reviewed checkpoint saved." if review else "Checkpoint saved.")
 
 
 def render_history(state: Store, limit: int = 20) -> None:
@@ -257,21 +292,82 @@ def manager() -> None:
         return
     prefs = settings()
     state = store()
-    console.print(Text("∞  C O N T I N U U M", style="bold blue"))
-    console.print("Switch agents. Keep building.")
+    try:
+        if tui.supported(console):
+            with console.screen(hide_cursor=False):
+                manage(state, prefs, tui.Dashboard(console, state.root))
+        else:
+            manage(state, prefs, None)
+    except (KeyboardInterrupt, EOFError):
+        return
+
+
+def review_saved(state: Store, screen: tui.Dashboard, expected: str | None = None) -> None:
+    revision = state.status().revision
+    if not revision:
+        raise ValueError("No handoff prepared. Press s to start.")
+    provider, number = revision
+    body = state.verify_revision(provider, number)
+    if expected is not None and body != expected:
+        raise ValueError("Revision changed. Press v to review the latest handoff.")
+    action = screen.view(f"{provider} #{number} · Sending may consume credits", body, export=True)
+    if action == "back":
+        return
+    console.clear()
+    destination = "macOS clipboard" if action == "b" else ".continuum/HANDOFF.md"
+    if action == "b":
+        console.print("Other apps may retain the copied text.")
+    if Prompt.ask(f"Replace {destination}?", choices=["yes", "no"], default="no") != "yes":
+        return
+    if action == "b":
+        copy_handoff(state.verify_revision(provider, number))
+    else:
+        state.export_revision(provider, number)
+    screen.view(
+        "Export complete",
+        f"Saved {provider} #{number} to {destination}.\n"
+        f"Open a fresh {provider} session in this project and select the model there. "
+        "Check quota and credits before pasting. No agent started.",
+    )
+
+
+def manage(state: Store, prefs: Settings, screen: tui.Dashboard | None) -> None:
+    if not screen:
+        console.print("CONTINUUM  -  Switch agents. Keep building.")
     while True:
-        status_panel(state)
-        console.print(
-            "s  Start / resume / switch (manual)\n"
-            "1  Save task\n2  Set preferred provider\n3  Set model preference\n"
-            "4  View handoff preview\n5  View activity history\n6  Doctor\n"
-            "7  Save next step\n8  Save checkpoint\n9  Prepare manual transfer\n"
-            "c  Check local capture\nu  Check Codex usage online\nq  Quit"
-        )
         try:
-            choice = Prompt.ask(
-                "Action", choices=["s", "1", "2", "3", "4", "5", "6", "7", "8", "9", "c", "u", "q"]
-            )
+            if screen:
+                panel = state.status()
+                choice = screen.choose(panel, state.ignored())
+                if choice == "q":
+                    break
+                if choice == "r":
+                    continue
+                console.clear()
+                console.print(Text(tui.ACTIONS[choice], style="bold blue"))
+            else:
+                panel = status_panel(state)
+                for key, label in tui.ACTIONS.items():
+                    if key not in ("v", "i"):
+                        console.print(f"{key}  {label}")
+                choice = Prompt.ask(
+                    "Action", choices=[k for k in tui.ACTIONS if k not in ("v", "i")]
+                )
+            if screen and choice == "v":
+                review_saved(state, screen)
+                continue
+            if screen and choice in ("i", "c", "5", "6"):
+                with console.capture() as result:
+                    if choice == "i":
+                        status_panel(state)
+                    elif choice == "c":
+                        render_capture(state.capture(("codex", "claude")))
+                    elif choice == "5":
+                        render_history(state)
+                    else:
+                        doctor_panel()
+                screen.view(tui.ACTIONS[choice], Text.from_ansi(result.get()).plain)
+                continue
             if choice == "q":
                 break
             if choice == "s":
@@ -302,24 +398,43 @@ def manager() -> None:
                         no_history=no_history,
                         objective=objective,
                     )
+                    if screen:
+                        review_saved(state, screen, body)
+                        continue
                     typer.echo(body)
                     console.print(
                         "Review before pasting into a fresh native session. No agent started."
                     )
             elif choice == "1":
+                if (
+                    panel.data["task"]
+                    and Prompt.ask(
+                        "Replace the task and clear its checkpoint?",
+                        choices=["yes", "no"],
+                        default="no",
+                    )
+                    != "yes"
+                ):
+                    continue
                 state.set_task(Prompt.ask("Task objective (no secrets)"))
             elif choice == "2":
                 state.set_provider(Prompt.ask("Provider", choices=["codex", "claude"]))
             elif choice == "3":
                 provider = Prompt.ask("Provider", choices=["codex", "claude"])
-                state.set_model(provider, Prompt.ask("Model ID", default="default"))
+                state.set_model(
+                    provider, Prompt.ask("Model ID", default=panel.data["model_" + provider])
+                )
             elif choice == "4":
                 provider = Prompt.ask(
                     "Preview for",
                     choices=["codex", "claude"],
                     default=state.snapshot()["preferred_provider"],
                 )
-                console.print(Text(state.preview(provider, budget=prefs.budget, no_history=False)))
+                preview = state.preview(provider, budget=prefs.budget, no_history=False)
+                if screen:
+                    screen.view("Preview only · includes recent history", preview)
+                else:
+                    console.print(Text(preview))
             elif choice == "5":
                 render_history(state)
             elif choice == "6":
@@ -327,11 +442,27 @@ def manager() -> None:
             elif choice == "7":
                 state.next_step(Prompt.ask("Next step (no secrets)"))
             elif choice == "8":
-                state.save_checkpoint(Prompt.ask("Verified progress, tests or errors (no secrets)"))
+                menu_checkpoint(state, panel, screen)
             elif choice == "c":
                 render_capture(state.capture(("codex", "claude")))
             elif choice == "u":
-                report_usage(asyncio.run(probe()), prefs.warn_at)
+                if (
+                    screen
+                    and Prompt.ask(
+                        "Check Codex usage online now?", choices=["yes", "no"], default="no"
+                    )
+                    != "yes"
+                ):
+                    continue
+                result_usage = asyncio.run(probe())
+                if screen:
+                    notice = codex_notice(result_usage, prefs.warn_at)
+                    screen.view(
+                        "Codex usage · one-time check",
+                        ("! " if notice.warning else "") + notice.text,
+                    )
+                else:
+                    report_usage(result_usage, prefs.warn_at)
             elif choice == "9":
                 provider = Prompt.ask("Target", choices=["codex", "claude"])
                 transfer_warning(provider)
@@ -341,11 +472,18 @@ def manager() -> None:
                     )
                     == "yes"
                 ):
-                    typer.echo(state.handoff(provider, budget=prefs.budget))
+                    body = state.handoff(provider, budget=prefs.budget)
+                    if screen:
+                        review_saved(state, screen, body)
+                    else:
+                        typer.echo(body)
         except (KeyboardInterrupt, EOFError):
             break
         except (ValueError, sqlite3.Error, OSError) as exc:
-            console.print(Text(str(exc), style="red"))
+            if screen:
+                screen.view("Action blocked", str(exc))
+            else:
+                console.print(Text(str(exc), style="red"))
 
 
 @app.callback(invoke_without_command=True)

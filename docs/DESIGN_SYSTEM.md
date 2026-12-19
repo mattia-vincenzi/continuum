@@ -48,7 +48,12 @@ Colors alone never convey state. Use symbols (✓, !, ×) and labels, or ASCII e
  q  Quit
 ```
 
-Actual starter menu does not offer a fake launch: it supports task entry, model/provider preferences and history. After adapter integration, make start/resume first option.
+The Rich dashboard opens on the manual session action (s). It uses one
+column below 80 cells and two at wider sizes. Keep the selected action
+visible on short screens. Long summaries use an ellipsis with full text
+in the status reader (i). The model rows describe preferences. The last
+observed model is separate. Use the saved revision reader (v) for verified
+export. See [keyboard controls](COMMANDS.md#terminal-dashboard).
 
 When active, compact header: project • active provider • confirmed model • task. During a real handoff, show only verified phases: saving checkpoint, stopping provider, preparing handoff, starting next agent, ready. Distinguish configuration from confirmed running status. Quota percent/reset only from trusted observation; show freshness and unknown.
 

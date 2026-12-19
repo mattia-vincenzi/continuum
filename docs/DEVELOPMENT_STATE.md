@@ -1,9 +1,62 @@
-# Development state · 2026-12-18
+# Development state · 2026-12-19
 
 0.1.0.dev0 · macOS arm64 · Manual handoffs verified in both directions.
 Read COMMANDS.md for the opt-in workflow and ADR-001.md for launch gates.
 
-## Latest handoff · 2026-12-18 · local session commands and Linux preview
+## Latest handoff · 2026-12-19 · Dashboard and installation
+
+- The dashboard and guided interruption review ship together in this commit.
+  README.md now includes the user-level update command.
+- Checked `uv tool list` and the installed package on macOS. The existing
+  continuum-local 0.1.0.dev0 lacks tui.py. The version string alone cannot
+  distinguish these builds. No global installation or project hooks changed.
+- Next update the user-level tool from this checkout and run the offline
+  dashboard check in MANUAL_TESTS.md. Existing hooks can still reference
+  the checkout's virtual environment.
+
+## Earlier handoff · 2026-12-18 · Rich terminal dashboard
+
+- Added src/continuum/tui.py and tests/test_tui.py. Updated cli.py,
+  store.py, README, COMMANDS, DESIGN_SYSTEM, ROADMAP and MANUAL_TESTS.
+  No new dependency or migration. The existing guided review increment
+  below is also in the working tree. No commit or global install update.
+- Run the checkout's absolute .venv/bin/continuum from a trusted project.
+  No arguments opens the alternate screen on supported UTF-8 terminals.
+  Arrow keys and shortcuts navigate local snapshots. Use r to refresh.
+  The s and v readers support confirmed file export and macOS clipboard
+  transfer with a second revision and Git check. No real clipboard writes
+  in tests. Online usage requires a separate confirmation in the dashboard.
+- macOS arm64 Python 3.14.5 passed 304 tests via pytest -q --tb=short,
+  including 13 new cases. A real PTY exercised arrows, forms, export,
+  resize, history and terminal restoration. Darwin sets PENDIN until
+  the next read after restoring canonical mode. Only that transient bit
+  is masked in the test. Ruff check ., Ruff format --check src tests
+  scripts, mypy src scripts/check_install.py and git diff --check passed.
+  Offline doctor reported Git 2.54.0, Codex 0.178.0 and Claude 2.1.353.
+- Next run the offline dashboard check in MANUAL_TESTS.md on macOS and
+  Linux, then the pending native checks when authorized. Linux was not
+  retested in this increment. No live prompts. ADR 001 still gates
+  managed launch and automatic switching.
+
+## Earlier handoff · 2026-12-18 · guided interruption review
+
+- Committed the preceding session and Linux work as 7938687 after 287
+  passing macOS tests. No push. The following increment is separate.
+- cli.py menu option 8 displays Git and capture evidence for an uncertain
+  task or open run. Review defaults to cancel. store.py checks the panel
+  state, event watermark and Git fingerprint again before saving.
+  No lock is held during user input. Existing script commands are unchanged.
+- Updated tests/test_sessions.py, COMMANDS.md, MANUAL_TESTS.md and ROADMAP.md.
+  Corrected an unintended query change in reject_run that caused 11 failures
+  in an intermediate run. Final macOS arm64 pytest -q --tb=short passed
+  all 291 tests. Ruff check, Ruff format --check, mypy src scripts/check_install.py
+  and git diff --check passed. A disposable PTY smoke test with a simulated
+  Codex event confirmed review, note persistence and pending status.
+- No live requests, Linux rerun, wheel rebuild or global installation update
+  for this increment. Next verify actual cancellation using MANUAL_TESTS.md
+  section 3 and the Linux native roundtrip after trust. ADR 001 still applies.
+
+## Earlier handoff · 2026-12-18 · local session commands and Linux preview
 
 - Updated cli.py and store.py. New start, resume and switch commands
   and menu action s prepare local revisions. Task, provider and model

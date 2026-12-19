@@ -66,6 +66,37 @@ No-argument TTY menu, init, status, history, task, next, model, prefer,
 doctor, hooks, handoff, verify and prepare are available. Managed start/resume,
 switch and automated fallback are pending.
 
+## Terminal dashboard
+
+Run `continuum` without arguments in a UTF-8 terminal. The Rich dashboard
+uses the alternate screen and returns to your shell on exit. Use arrows
+or Tab to move, Enter to select, or a shortcut directly. Forms use normal
+line input. Ctrl+C exits. A basic menu remains available on dumb terminals.
+Use explicit subcommands for scripts.
+
+| Key | Action |
+| --- | --- |
+| s | Start, resume or switch. Choose a provider and model preference. Recent excerpts default to off. Confirm only after stopping the agents. |
+| v | Reopen the latest saved handoff if still current. |
+| 4 / 9 | Preview without saving / prepare with recent history after confirmation. |
+| 8 / 7 | Record a checkpoint or review an interruption / edit the next step. |
+| 1 / 2 / 3 | Set a task, preferred provider or model preference. Replacing a task clears its checkpoint and starts a new history boundary. |
+| c / 5 / i | Inspect local capture, activity or full project status. |
+| 6 / u | Offline doctor / confirm a one-time online Codex usage check. |
+| r / q | Refresh from disk / quit. |
+
+The dashboard shows a local snapshot. Model preferences can differ from
+the last observed model. Switch models in the native UI. No automatic quota
+polling runs. A one-time reading stays in its own view.
+
+In a reader use arrows, Space or Page Up/Down to scroll and **q** to return.
+When reviewing a saved handoff, **m** writes `.continuum/HANDOFF.md` and
+**b** replaces the macOS clipboard. Both default to cancel and recheck
+the revision, journal and Git state after confirmation. If the check fails,
+inspect changes and prepare again. Review sensitive content before copying.
+Only paste into a fresh native session in the same project after checking
+credits. No agent starts from the dashboard.
+
 ## Preview a return to a specific agent
 
 ```bash
@@ -262,7 +293,13 @@ and record verified progress in a checkpoint before switching.
 
 After stopping both native agents and inspecting the files, record a concise
 report. Menu option 8 saves a checkpoint and option 9 prepares a manual
-transfer after confirmation. The commands below work without a TTY.
+transfer after confirmation. For an uncertain task or an open supervised
+run, option 8 displays the Git snapshot and capture counts. Confirm only
+after reviewing all outstanding operations. The default answer cancels.
+The menu rejects a save if journal activity or the Git fingerprint changes
+during review. Inspect the new state before trying again.
+
+The commands below work without a TTY.
 
 ```bash
 continuum checkpoint "First parser done. pytest reported two failures in test_dates."

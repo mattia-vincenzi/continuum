@@ -62,9 +62,11 @@ class Capture:
 class ProjectStatus:
     data: dict[str, str]
     last_action: str
+    watermark: int
     last_prepared: str
     pause: dict[str, str] | None
     failure: str | None = None
+    revision: tuple[str, int] | None = None
 
 
 class Store:
@@ -287,7 +289,8 @@ class Store:
         with self.connect(read_only=True) as db:
             db.execute("BEGIN")
             data = dict(db.execute("SELECT key,value FROM state"))
-            latest = db.execute("SELECT kind FROM events ORDER BY id DESC LIMIT 1").fetchone()
+            latest = db.execute("SELECT kind,id FROM events ORDER BY id DESC LIMIT 1").fetchone()
+            row = None
             prepared = "Run continuum init to upgrade local state."
             if db.execute("PRAGMA user_version").fetchone()[0] >= 3:
                 row = db.execute(
@@ -313,9 +316,11 @@ class Store:
             return ProjectStatus(
                 data,
                 latest[0] if latest else "none",
+                latest[1] if latest else 0,
                 prepared,
                 pause,
                 failure[0] if failure else None,
+                (row[0], row[1]) if row else None,
             )
 
     def capture(self, providers: tuple[str, ...]) -> list[Capture]:
@@ -716,7 +721,13 @@ class Store:
             native, turn, requested, observed = pair
             return JoinedTurn(provider, native, turn, requested, observed, stopped)
 
-    def save_checkpoint(self, note: str, *, reviewed: bool = False) -> None:
+    def save_checkpoint(
+        self,
+        note: str,
+        *,
+        reviewed: bool = False,
+        expected: tuple[ProjectStatus, str] | None = None,
+    ) -> None:
         if not note.strip() or len(note.encode()) > 1500:
             raise ValueError("Checkpoint note must contain 1–1500 bytes.")
         with exclusive(self.root), self.writer() as db:
@@ -731,6 +742,11 @@ class Store:
             git = checkpoint(self.root)
             if reviewed and git == "Git status unknown":
                 raise ValueError("Cannot verify Git status for recovery.")
+            if expected is not None:
+                panel, fingerprint = expected
+                watermark = db.execute("SELECT coalesce(max(id),0) FROM events").fetchone()[0]
+                if panel.data != data or panel.watermark != watermark or git != fingerprint:
+                    raise ValueError("Project changed during review. Inspect it again.")
             note = clean(note)
             kind = "checkpoint_reviewed" if reviewed else "checkpoint"
             db.execute(
