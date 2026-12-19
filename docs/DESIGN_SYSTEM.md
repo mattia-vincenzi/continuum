@@ -28,25 +28,17 @@ Colors alone never convey state. Use symbols (✓, !, ×) and labels, or ASCII e
 
 ## Main screen — first management experience
 
-```text
- ∞  CONTINUUM                         0.1.0
- Switch agents. Keep building.
- ------------------------------------------------
- Project      ~/Projects/example   [feature/auth]
- Session      9f7a...               PAUSED
- Provider     Codex (preferred)
- Model        default              (not active)
- Task         Implement refresh token
- Quota        Codex: unknown | Claude: unknown
- ------------------------------------------------
- 1  Start / resume coding
- 2  Select provider
- 3  Select model
- 4  View handoff
- 5  View activity history
- 6  Doctor
- q  Quit
-```
+Lead with the project and branch. Keep task status aligned to the right,
+even when the objective is long. Group the next step and checkpoint under
+the task. Hide empty history fields. Use the terminal foreground for model
+names and a small green or terracotta mark beside each provider. Always
+spell out the preferred provider with a visible Preferred label.
+
+Use indigo on the infinity mark and focus pointer. Reverse only the selected
+shortcut. Use a single quiet divider above the actions and reserve the last
+line for keyboard hints. Center the content at a maximum of 104 cells.
+In short windows, show the range of visible menu rows. Reserve a separate
+warning line for credit use in the export reader.
 
 The Rich dashboard opens on the manual session action (s). It uses one
 column below 80 cells and two at wider sizes. Keep the selected action

@@ -127,9 +127,9 @@ def test_terminal_roundtrip(state):
         expect("Export complete", b"yes\n")
         expect("r Refresh", b"q")
         termios.tcsetwinsize(slave, (15, 40))
-        expect("r Reload")
+        expect("of 14")
         expect("Activity history", b"5")
-        expect("r Reload", b"q")
+        expect("r Refresh", b"q")
         os.write(master, b"q")
         assert proc.wait(timeout=5) == 0
         after = termios.tcgetattr(slave)
@@ -144,3 +144,60 @@ def test_terminal_roundtrip(state):
             proc.wait()
         os.close(master)
         os.close(slave)
+
+
+def test_dashboard_hierarchy_and_keyboard_focus(state):
+    status = state.status()
+    page = tui.dashboard(state.root, status, 0, 80, 24, True).plain
+    assert "Start a task" in page and "NOT STARTED" in page
+    assert "Checkpoint" not in page.split("Actions")[0]
+    assert "of 14" not in page and page.count("Quit") == 1
+    state.set_task("Fix dates")
+    status = state.status()
+    status.data["task_status"] = "uncertain"
+    status.data["model_codex"] = "long" * 25
+    page = tui.dashboard(state.root, status, 13, 40, 15, False).plain
+    assert "UNCERTAIN" in page and "! 8" in page and "Exclude .continuum/" in page
+    assert "Preferred" in page and "14 of 14" in page and "› u" in page
+    assert "Resume or switch" in tui.dashboard(state.root, status, 0, 80, 24, True).plain
+
+
+def test_branch_before_first_commit_and_detached(state):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=state.root, text=True).strip()
+
+    git("symbolic-ref", "HEAD", "refs/heads/feature/dates")
+    assert tui.branch_name(state.root) == "feature/dates"
+    git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Fixture",
+    )
+    git("checkout", "--detach", "-q")
+    assert tui.branch_name(state.root) == "detached"
+
+
+@pytest.mark.parametrize("width", [32, 80])
+def test_export_warning_visible_without_color(state, monkeypatch, width):
+    from contextlib import nullcontext
+
+    from rich.console import Console
+
+    console = Console(width=width, height=10, no_color=True)
+    screen = tui.Dashboard(console, state.root)
+    render = Mock()
+    monkeypatch.setattr(screen, "draw", render)
+    monkeypatch.setattr(tui, "navigation", lambda _: nullcontext(0))
+    monkeypatch.setattr(tui, "read_key", lambda *_: "q")
+    screen.view("Claude · Handoff #21", "Review text\n" * 40, export=True)
+    lines = render.call_args.args[0].plain.splitlines()
+    assert len(lines) == 10 and max(map(cell_len, lines)) <= width
+    assert "Sending may consume credits" in lines[1]
+    assert "m File" in lines[-1] and "q Back" in lines[-1]

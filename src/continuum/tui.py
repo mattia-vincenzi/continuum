@@ -19,23 +19,30 @@ from continuum import __version__
 from continuum.context import clean
 from continuum.store import ProjectStatus
 
+FOCUS = "bold #667CFA"
+PROVIDERS = {"codex": "#10B981", "claude": "#D97757"}
+WARNING = "bold yellow"
+
 ACTIONS = {
-    "s": "Start / resume / switch",
-    "v": "Review & export saved handoff",
-    "4": "Preview next handoff",
-    "8": "Checkpoint / review interruption",
-    "7": "Set next step",
+    "s": "Start, resume or switch",
+    "v": "Review saved handoff",
     "1": "New task",
-    "2": "Preferred provider",
-    "3": "Model preference",
-    "c": "Check capture",
-    "5": "Activity history",
-    "i": "Full project status",
-    "6": "Doctor",
-    "u": "Codex usage (online)",
+    "4": "Preview handoff",
+    "7": "Set next step",
     "9": "Prepare with history",
-    "q": "Quit",
+    "8": "Checkpoint or review",
+    "c": "Check capture",
+    "2": "Preferred provider",
+    "5": "Activity history",
+    "3": "Model preference",
+    "6": "Doctor",
+    "i": "Full project status",
+    "u": "Codex usage (online)",
 }
+
+
+def single_line(value: str) -> str:
+    return literal(value).replace("\n", " ")
 
 
 def supported(console: Console) -> bool:
@@ -59,7 +66,7 @@ def branch_name(root: Path) -> str:
     try:
         branch = (
             subprocess.run(
-                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                ["git", "symbolic-ref", "--short", "--quiet", "HEAD"],
                 cwd=root,
                 capture_output=True,
                 timeout=2,
@@ -68,9 +75,32 @@ def branch_name(root: Path) -> str:
             .stdout.decode(errors="replace")
             .strip()
         )
-        return "detached" if branch == "HEAD" else clean(branch)
+        return clean(branch)
+    except subprocess.CalledProcessError as exc:
+        return "detached" if exc.returncode == 1 else "unknown"
     except (OSError, subprocess.SubprocessError):
         return "unknown"
+
+
+def paired(left: Text, right: Text, width: int) -> Text:
+    """Reserve the trailing status even when a project or task is long."""
+    right.truncate(max(0, width - 6), overflow="ellipsis")
+    left.truncate(max(0, width - right.cell_len - 2), overflow="ellipsis")
+    left.append(" " * (width - left.cell_len - right.cell_len))
+    left.append(right)
+    return left
+
+
+def hints(*items: str) -> Text:
+    line = Text()
+    for item in items:
+        key, _, label = item.partition(" ")
+        if line:
+            line.append("   ")
+        line.append(key, "bold")
+        if label:
+            line.append(" " + label)
+    return line
 
 
 def dashboard(
@@ -83,75 +113,108 @@ def dashboard(
     branch: str = "unknown",
 ) -> Text:
     data = status.data
-    attention = data["task_status"] == "uncertain" or data.get("process_group")
-    rows: list[Text] = []
-
-    def row(label: str, value: str, style: str = "") -> None:
-        line = Text()
-        line.append(f" {label:<10}", style="dim")
-        line.append(Text(literal(value).replace("\n", " "), style=style))
-        rows.append(line)
-
-    title = Text(" ∞  CONTINUUM", "bold blue")
-    title.append(f"   {__version__}   ·   Manual handoff", "default")
-    rows.append(title)
-    if height >= 24:
-        rows.append(Text("─" * width, "blue"))
-    row("Project", f"{root.name}  ·  {data['session_id'][:8]}  ·  [{branch}]", "bold")
-    row("Task", data["task"] or "Press s to start a task", "bold")
-    row("State", data["task_status"].upper(), "yellow bold" if attention else "bold")
-    if attention:
-        row("! Review", "Stop agents and inspect changes. Press 8.", "bold yellow")
-    if status.failure:
-        row("! Claude", status.failure, "bold yellow")
-    if status.pause:
-        row("! Paused", f"Simulated · {status.pause.get('reason')}", "yellow")
-    if not ignored:
-        row("! Privacy", "Exclude .continuum/ from Git", "bold yellow")
-    if note := data.get("checkpoint_note"):
-        row("Checkpoint", " " + note)
-    row("Next", data.get("next_step", "") or "—")
-    if height >= 24:
-        rows.append(Text("   MODEL PREFERENCES", "bold blue"))
-    for provider, color in (("codex", "green"), ("claude", "yellow")):
-        preferred = data["preferred_provider"] == provider
-        row(
-            provider.title(),
-            ("★ Preferred · " if preferred else "") + data["model_" + provider],
-            color,
-        )
-    row("Observed", data.get("last_observed", "unknown"))
-    row("Quota", "Codex unknown  ·  Claude unknown")
-    row("Handoff", status.last_prepared)
-    row("Last", status.last_action.replace("_", " "))
-    rows.append(Text("─ Actions " + "─" * max(0, width - 10), "blue"))
-    footer = Text(" ↑↓←→ Move   Enter Select   i Details   r Refresh   q Quit", "bold blue")
-    if width < 60:
-        footer = Text(" ↑↓ Enter  r Reload  q Quit", "bold blue")
-    # Keep focus visible on short displays. The status reader wraps every field.
     cols = 2 if width >= 80 else 1
-    count = (len(ACTIONS) + cols - 1) // cols
-    rows = rows[: max(1, height - 1 - min(3, count))]
-    visible = max(1, height - len(rows) - 1)
-    first = max(0, min(selected // cols - visible // 2, count - visible))
+    margin = 2 if width >= 60 else 1
+    span = max(1, min(104, width - 2 * margin))
+    margin = max(0, (width - span) // 2)
+    rows: list[Text] = []
+    state = data["task_status"]
+    review = state == "uncertain" or data.get("process_group")
+    title = Text.assemble(("∞  ", FOCUS), ("CONTINUUM", "bold"))
+    if span >= 52:
+        title.append("  " + __version__, "dim")
+    if height >= 14:
+        rows.append(paired(title, Text("Manual handoff"), span))
+
+    project = Text.assemble((single_line(root.name), "bold"))
+    project.append("  /  " + single_line(branch))
+    if span >= 50:
+        project = paired(project, Text(data["session_id"][:8], "dim"), span)
+    rows.append(project)
+    if height >= 22:
+        rows.append(Text())
+    badge = Text(
+        state.replace("_", " ").upper(), WARNING if review or state == "paused" else "bold"
+    )
+    task = Text(single_line(data["task"] or "No task yet"), "bold")
+    rows.append(paired(task, badge, span))
+    if review:
+        rows.append(Text("! 8  Stop agents, inspect changes and review", WARNING))
+    if status.failure:
+        rows.append(Text("! Claude  " + single_line(status.failure), WARNING))
+    if status.pause:
+        rows.append(
+            Text("! Simulated pause  " + single_line(str(status.pause.get("reason"))), WARNING)
+        )
+    if not ignored:
+        rows.append(Text("! Exclude .continuum/ from Git", WARNING))
+
+    def field(label: str, value: str) -> Text:
+        return Text.assemble((f"{label:<12}", "dim"), single_line(value))
+
+    if step := data.get("next_step"):
+        rows.append(field("Next", step))
+    if height >= 17 and (note := data.get("checkpoint_note")):
+        rows.append(field("Checkpoint", note))
+    if height >= 20:
+        rows.append(Text())
+    for provider, color in PROVIDERS.items():
+        preferred = data["preferred_provider"] == provider
+        line = Text.assemble(
+            ("● ", color), (f"{provider.title():<10}", "bold" if preferred else "")
+        )
+        line.append(single_line(data["model_" + provider]))
+        if preferred:
+            line = paired(line, Text("Preferred", "bold"), span)
+        rows.append(line)
+    if height >= 17 and "last_observed" in data:
+        rows.append(field("Observed", data["last_observed"]))
+    rows.append(field("Quota", "Both unknown"))
+    if status.last_prepared != "none":
+        rows.append(field("Handoff", status.last_prepared))
+    if height >= 17 and status.last_action != "none":
+        rows.append(field("Last", status.last_action.replace("_", " ")))
+
     keys = list(ACTIONS)
-    for i in range(first, min(first + visible, count)):
+    count = (len(keys) + cols - 1) // cols
+    # Reserve space for the action window, its position and keyboard legend.
+    rows = rows[: max(0, height - 5)]
+    if height >= len(rows) + min(7, count) + 3:
+        rows.append(Text())
+    visible = min(count, max(1, height - len(rows) - 2))
+    first = max(0, min(selected // cols - visible // 2, count - visible))
+    if height >= 3:
+        position = f"  {first + 1}–{first + visible} of {count}" if visible < count else ""
+        rows.append(Text("Actions  " + "─" * max(0, span - 9 - len(position)) + position, "dim"))
+    for i in range(first, first + visible):
         line = Text()
-        for index in range(i * cols, min((i + 1) * cols, len(keys))):
+        for index in range(i * cols, min(len(keys), (i + 1) * cols)):
             key = keys[index]
             active = index == selected
-            entry = Text(" › " if active else "   ", "bold blue")
-            entry.append(key, "bold cyan")
-            entry.append("  " + ACTIONS[key], "bold" if active else "default")
-            entry.truncate(width // cols, overflow="ellipsis", pad=True)
-            if active:
-                entry.stylize("reverse")
+            entry = Text()
+            entry.append("› " if active else "  ", FOCUS)
+            entry.append(key, "bold reverse" if active else "bold")
+            label = ACTIONS[key]
+            if key == "s":
+                label = "Resume or switch" if data["task"] else "Start a task"
+            entry.append("  " + label, "bold" if active else "")
+            entry.truncate(span // cols, overflow="ellipsis", pad=True)
             line.append(entry)
         rows.append(line)
-    rows.extend(Text() for _ in range(height - len(rows) - 1))
-    rows.append(footer)
+    if height >= 2:
+        rows.extend(Text() for _ in range(height - len(rows) - 1))
+        if span >= 56:
+            footer = hints("↑↓←→ Move", "Enter Select", "i Details", "r Refresh", "q Quit")
+        elif span >= 38:
+            footer = hints("↑↓ Move", "Enter", "r Refresh", "q Quit")
+        elif span >= 31:
+            footer = hints("↑↓ Move", "Enter Select", "q Quit")
+        else:
+            footer = hints("Enter Select", "q Quit")
+        rows.append(footer)
     for line in rows:
-        line.truncate(width, overflow="ellipsis")
+        line.truncate(span, overflow="ellipsis")
+        line.pad_left(margin)
     return Text("\n").join(rows)
 
 
@@ -229,7 +292,7 @@ class Dashboard:
                     self.selected = (self.selected + motion[key]) % len(keys)
                 elif key in ("\n", "\r"):
                     return keys[self.selected]
-                elif key in keys or key == "r":
+                elif key in keys or key in ("r", "q"):
                     return key
 
     def view(self, title: str, body: str, *, export: bool = False) -> str:
@@ -244,26 +307,32 @@ class Dashboard:
                 if width != w:
                     width = max(w, 1)
                     lines = text.wrap(self.console, width)
-                size = max(1, h - 2)
+                size = max(1, h - 2 - int(export))
                 end = max(0, len(lines) - size)
                 offset = min(max(offset, 0), end)
-                heading = Text(
-                    f" {title}  ·  {offset + 1}–{min(offset + size, len(lines))}/{len(lines)}",
-                    "bold blue",
-                )
-                hint = " ↑↓ Scroll   Space Page   q Back"
+                heading = Text(title, "bold")
+                if w >= heading.cell_len + 14:
+                    position = f"{offset + 1}–{min(offset + size, len(lines))}/{len(lines)}"
+                    heading = paired(heading, Text(position, "dim"), w)
+                header = [heading]
                 if export:
-                    hint = (
-                        " m File"
-                        + ("   b Clipboard" if sys.platform == "darwin" else "")
-                        + "   q Back   ↑↓ Scroll"
-                    )
-                footer = Text(hint, "bold blue")
-                for line in (heading, footer):
+                    warning = "Sending may consume credits" if w >= 29 else "May use credits"
+                    header.append(Text("! " + warning, WARNING))
+                controls = ["q Back"]
+                if export:
+                    controls.insert(0, "m File")
+                    if sys.platform == "darwin":
+                        controls.insert(1, "b Clipboard" if w >= 29 else "b Copy")
+                if len(lines) > size:
+                    controls.append("↑↓ Scroll")
+                    if w >= 56:
+                        controls.append("Space Page")
+                footer = hints(*controls)
+                for line in (*header, footer):
                     line.truncate(w, overflow="ellipsis")
                 page = list(lines[offset : offset + size])
                 page.extend(Text() for _ in range(size - len(page)))
-                self.draw(Text("\n").join([heading, *page, footer]))
+                self.draw(Text("\n").join([*header, *page, footer]))
                 key = read_key(fd, self.console, (w, h))
                 if key in ("q", "escape", "\n", "\r"):
                     return "back"

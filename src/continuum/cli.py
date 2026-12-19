@@ -310,7 +310,7 @@ def review_saved(state: Store, screen: tui.Dashboard, expected: str | None = Non
     body = state.verify_revision(provider, number)
     if expected is not None and body != expected:
         raise ValueError("Revision changed. Press v to review the latest handoff.")
-    action = screen.view(f"{provider} #{number} · Sending may consume credits", body, export=True)
+    action = screen.view(f"{provider.title()} · Handoff #{number}", body, export=True)
     if action == "back":
         return
     console.clear()
@@ -347,12 +347,11 @@ def manage(state: Store, prefs: Settings, screen: tui.Dashboard | None) -> None:
                 console.print(Text(tui.ACTIONS[choice], style="bold blue"))
             else:
                 panel = status_panel(state)
-                for key, label in tui.ACTIONS.items():
+                menu = {**tui.ACTIONS, "q": "Quit"}
+                for key, label in menu.items():
                     if key not in ("v", "i"):
                         console.print(f"{key}  {label}")
-                choice = Prompt.ask(
-                    "Action", choices=[k for k in tui.ACTIONS if k not in ("v", "i")]
-                )
+                choice = Prompt.ask("Action", choices=[k for k in menu if k not in ("v", "i")])
             if screen and choice == "v":
                 review_saved(state, screen)
                 continue

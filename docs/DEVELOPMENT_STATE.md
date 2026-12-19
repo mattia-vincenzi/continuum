@@ -3,7 +3,24 @@
 0.1.0.dev0 · macOS arm64 · Manual handoffs verified in both directions.
 Read COMMANDS.md for the opt-in workflow and ADR-001.md for launch gates.
 
-## Latest handoff · 2026-12-19 · Dashboard and installation
+## Latest handoff · 2026-12-19 · Terminal layout and focus
+
+- Updated src/continuum/tui.py, cli.py, tests/test_tui.py, DESIGN_SYSTEM
+  and COMMANDS. The task and state lead the dashboard. Provider accents,
+  single-key focus and visible menu ranges work alongside text labels.
+  The manual export reader reserves a line for the credit warning.
+  Branch detection now covers a repository before its first commit.
+- macOS arm64, Python 3.14.5. The full pytest -q --tb=short run passed
+  308 tests including the PTY roundtrip. After final spacing and model
+  foreground changes, pytest -q tests/test_tui.py tests/test_sessions.py
+  passed 26 tests. Ruff check ., Ruff format --check src tests scripts
+  and mypy src scripts/check_install.py passed. Inspected Rich HTML
+  previews with sample data at 80 and 40 columns on dark and light
+  backgrounds. Actual colors depend on the terminal.
+- No global update, provider calls or Linux retest. Next run the offline
+  dashboard checklist on macOS and Linux, including NO_COLOR.
+
+## Earlier handoff · 2026-12-19 · Dashboard and installation
 
 - The dashboard and guided interruption review ship together in this commit.
   README.md now includes the user-level update command.

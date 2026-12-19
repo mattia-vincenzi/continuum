@@ -74,6 +74,11 @@ or Tab to move, Enter to select, or a shortcut directly. Forms use normal
 line input. Ctrl+C exits. A basic menu remains available on dumb terminals.
 Use explicit subcommands for scripts.
 
+The first action reads **Start a task** in a new project and **Resume or
+switch** once an objective exists. In a short window, the range beside
+Actions shows the visible menu rows. Continue with the arrow keys to reach
+the remaining actions. Press **i** for details omitted from the summary.
+
 | Key | Action |
 | --- | --- |
 | s | Start, resume or switch. Choose a provider and model preference. Recent excerpts default to off. Confirm only after stopping the agents. |
