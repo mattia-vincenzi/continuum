@@ -3,7 +3,368 @@
 0.1.0.dev0 · macOS arm64 · Manual handoffs verified in both directions.
 Read COMMANDS.md for the opt-in workflow and ADR-001.md for launch gates.
 
-## Latest handoff · 2026-12-21 · Overnight guide
+## Latest handoff · 2026-12-21 · Foreground exit check
+
+- Added CLI --after-exit and TUI after-exit in cli.py and auto_switch.py.
+  supervisor.py checks the SessionEnd hook's ancestors for a same-user
+  foreground provider leader. store.py saves the optional group ID with
+  the end event. No schema change. Missing evidence blocks this mode.
+  The watch waits without a writer lock for leader and group disappearance,
+  then rechecks before commit. No signals beyond existence probes.
+- Updated README, COMMANDS, MANUAL_TESTS, ROADMAP, this log and tests
+  test_auto_switch.py and test_supervisor.py. On macOS arm64 Python 3.14.5,
+  .venv/bin/pytest -q --tb=short passed 410 tests in 76.24s. Ruff check .,
+  Ruff format --check src tests scripts, mypy src scripts/check_install.py
+  and git diff --check passed. Simulated provider hooks, real local group
+  members surviving leader exit in both directions. A separate local TTY
+  probe recognized the foreground zsh parent via ps outside the sandbox.
+- Native detection remains unverified. Executable names are heuristic.
+  Detached children, shared services and other jobs remain outside the
+  group. No dispatch or billing guarantee. ADR 001 still applies. No
+  provider prompt sent. Linux and the installed user tool have not been
+  retested with this change. Use the checkout's .venv/bin/continuum.
+- Next trial in /private/tmp/continuum-process-exit.PMCYIa12. Ran git init,
+  private excludes, init, hooks codex --session-end --install and --check,
+  start --provider codex --share. Clean Git, revision 1 ready. User to
+  open codex --no-daemon and review trust. Verify doctor --codex-hooks,
+  start auto-switch --share --after-exit --no-history --hours 1 and
+  review export codex 1 --stdout before any authorized submission.
+  After normal exit inspect history, group absence and revision 2.
+
+## Earlier handoff · 2026-12-21 · Claude SessionEnd verified
+
+- Updated this log, ROADMAP.md and PROVIDER_DISCOVERY.md. The watch
+  exited successfully. history showed Claude prompt_input_exit followed
+  one second later by local_session_switch. lsof and ps found the observed
+  Claude client and monitor gone at inspection. Git remained clean.
+- capture --json, status and export codex 3 --stdout confirmed a paired
+  Claude revision 2 and a valid unsent Codex revision 3 in the same
+  session, with the original pending task and no history excerpts.
+  git diff --check passed. No additional submission needed.
+- Both normal exit directions verified locally. Next test independent
+  process shutdown before dispatch. SessionEnd alone cannot prove this.
+  ADR 001 still blocks unattended launch. The installed user tool
+  predates --after-session. Use the checkout for lifecycle tests.
+
+## Earlier handoff · 2026-12-21 · Codex SessionEnd verified
+
+- Updated this log and ROADMAP.md. After normal exit, history showed
+  session_end then local_session_switch one second later. lsof and ps
+  confirmed the Codex client and three observed helpers were gone at
+  inspection. No guarantee of shutdown at the instant of the event.
+  capture --json and export claude 2 --stdout verified a local revision
+  without excerpts. Git clean, task pending. No agent launched.
+- In /private/tmp/continuum-session-end.XFCDxJ6b, installed and checked
+  .venv/bin/continuum hooks claude --session-end --failures. Export
+  still valid. Started a one-hour --after-session --share --no-history
+  watch for Claude revision 2. After launch, lsof showed Claude PID
+  31865 and the monitor remained active. All four hooks configured,
+  Git clean, no matching prompt yet and export claude 2 --stdout valid.
+  After submission, capture and history confirmed the expected reply
+  paired with Claude revision 2. lsof still showed Claude open. The
+  monitor waited for SessionEnd with no Codex revision 3. Next exit
+  normally and verify the end event, process exit and revision 3.
+
+## Earlier handoff · 2026-12-21 · macOS priority and session end watch
+
+- Updated adapters.py, store.py, cli.py, auto_switch.py and codex_probe.py.
+  Hooks opt in with --session-end. CLI --after-session and dashboard
+  after-session require an ordered pair and matching session end. Missing
+  evidence never permits launch. SessionEnd is advisory. The Codex proxy
+  initialization probe timed out. No thread or model request was sent.
+- Updated README, COMMANDS, PROVIDER_DISCOVERY, ROADMAP, test_auto_switch,
+  test_codex_probe and scripts/check_install.py. macOS pytest -q --tb=short
+  passed 388 tests. Ruff check and format, mypy src scripts/check_install.py
+  and git diff --check passed. The dist/session-end-1221 wheel passed
+  isolated Python 3.14 installation with simulated SessionEnd in both
+  directions. The user-level tool still uses the previous verified build.
+- Next use /private/tmp/continuum-session-end.XFCDxJ6b, prepared with
+  .venv/bin/continuum hooks codex --session-end --install and --check.
+  Codex PID 30390 observed. doctor --codex-hooks confirmed all three
+  hooks trusted and enabled. Git clean, capture empty, export codex 1
+  --stdout passed. Started the one-hour local auto-switch watch with
+  --share --no-history --after-session before submission. After the user's
+  prompt, capture and history confirmed a paired revision 1 with the exact
+  expected reply. lsof confirmed Codex still open. The watch reported
+  waiting for SessionEnd, Claude had no revision and Git remained clean.
+  Next exit Codex normally, then verify the event, processes and revision 2.
+  Prioritize macOS before Linux. ADR 001 launch conditions remain open.
+
+## Earlier handoff · 2026-12-21 · User-level macOS installation updated
+
+- Rechecked the SHA256 below and installed the verified wheel with
+  uv tool install --no-cache --no-config --python 3.14 --force.
+  PATH resolves to ~/.local/bin/continuum. All 17 installed Python
+  modules matched the checkout. No provider settings or project hooks changed.
+- In a temporary Git repository outside the checkout, continuum doctor
+  reported Python 3.14.5, Codex 0.178.0 and Claude Code 2.1.353.
+  init, task and scripts.check_install.check_handoffs passed using the
+  installed binary with simulated hooks and local switches both ways.
+  Updated INSTALLATION.md and this log. git diff --check passed.
+- Next retest the same wheel on Linux. Managed launch remains disabled
+  under ADR 001. Existing hooks retain their original interpreter paths.
+
+## Earlier handoff · 2026-12-21 · Updated wheel verified on macOS
+
+- Built with uv build --wheel --no-config --no-cache --out-dir dist/verification-1221.
+  The ignored continuum_local-0.1.0.dev0-py3-none-any.whl has SHA256
+  8e132b8fddc94728447292db2e3f85e5743d360949056df855a6a112d7a562ab.
+  ZIP integrity passed and all 17 Python modules matched src/continuum.
+- Extended scripts/check_install.py with --sound discovery and simulated
+  automatic local handoffs without history in both directions. Updated
+  INSTALLATION.md. Ran the script with --wheel and --python 3.12 then
+  3.14. Both isolated installs passed on macOS arm64 with separate Git
+  projects and no live agent. Ruff check and format, mypy src
+  scripts/check_install.py and git diff --check passed.
+- Next update the existing user-level uv tool from this verified wheel
+  with user consent and verify PATH and simulated handoffs. The older
+  dist root wheel and user installation predate these changes. Linux
+  verification of this build remains pending.
+
+## Earlier handoff · 2026-12-21 · Stop stale automatic handoffs
+
+- lsof confirmed Claude was absent from the status line trial directory.
+  Rechecked CLI help and Codex start schemas offline. See PROVIDER_DISCOVERY.md.
+  Managed dispatch remains blocked under ADR 001. No model calls.
+- auto_switch.py pins the first observed completed turn's Git fingerprint.
+  store.py compares the prepared revision against it inside the transaction.
+  A mismatch or timeout during preparation rolls back the provider choice,
+  switch event and handoff. This cannot detect earlier edits, ignored files
+  or activity after the final check. Updated COMMANDS.md and ROADMAP.md.
+- tests/test_auto_switch.py passed 27 tests including simulated late edits
+  and timeout in both directions. macOS .venv/bin/pytest -q --tb=short
+  passed 382 tests. ruff check ., ruff format --check src tests scripts,
+  mypy src scripts/check_install.py and git diff --check passed.
+- Next validate the updated wheel in isolation before refreshing the
+  global tool. Linux retest pending. Observe limits only as they occur.
+
+## Earlier handoff · 2026-12-21 · Codex watch and Claude status line
+
+- User observed two live Codex readings 306 seconds apart with
+  usage --watch --warn-at 1 --sound. Both windows updated and the
+  warning remained visible. Text alone cannot verify sound playback.
+- Prepared /private/tmp/continuum-claude-usage.0qqjBFNT with init and
+  hooks claude --status-line --warn-at 1 --install. hooks claude --check
+  passed. Inspected local statusLine and verified a simulated 5h warning
+  with unknown 7d. The user then confirmed both live 5h and 7d values
+  and the switch suggestion at 1% in Claude. capture --json showed no
+  recorded prompt. No global settings changed.
+- Updated ROADMAP.md. .venv/bin/pytest -q --tb=short on test_recovery.py,
+  test_auto_switch.py, test_usage.py and test_bridge.py passed 131 tests.
+  git diff --check passed. Next exit Claude. Real exhaustion and expiry
+  remain unobserved. Wait for natural events without forcing usage.
+
+## Earlier handoff · 2026-12-21 · Optional macOS warning sound
+
+- The user heard the direct Glass test. Added usage --sound in cli.py
+  for new warning or switch transitions, independent of --bell. Fixed
+  afplay arguments, five-second timeout and text fallback. No settings
+  changed. Updated tests/test_usage.py, README.md, COMMANDS.md,
+  MANUAL_TESTS.md and ROADMAP.md.
+- A simulated threshold crossing invoked real afplay successfully through
+  the CLI. No online request. Confirm audibility separately. macOS
+  .venv/bin/pytest -q --tb=short passed 378 tests. ruff check .,
+  ruff format --check src tests scripts, mypy src scripts/check_install.py
+  and git diff --check passed. Linux rejection tested with a mock only.
+- Next confirm Glass via the project CLI. Global tool still predates
+  this change. Use .venv/bin/continuum from the checkout.
+
+## Earlier handoff · 2026-12-21 · Codex warning verified
+
+- Reproduced unknown usage on CLI 0.178.0 during account/read. Updated
+  src/continuum/codex_probe.py to discard a snapshot spanning initial
+  ChatGPT workspaceRoutingReady and recheck configuration and account
+  once. Ambiguous updates still stop the probe. No transport changes.
+  Added ten simulated cases in tests/test_codex_probe.py. Updated
+  COMMANDS.md, MANUAL_TESTS.md, PROVIDER_DISCOVERY.md and ROADMAP.md.
+- Live .venv/bin/continuum usage --warn-at 1 --bell returned both
+  percentages, a warning and BEL in a PTY. At 80% no warning or BEL
+  appeared below threshold. No model prompts. Audible playback depends
+  on terminal preferences. No actual exhaustion or billing test.
+- macOS .venv/bin/pytest -q --tb=short passed 374 tests. ruff check .,
+  ruff format --check src tests scripts, mypy src scripts/check_install.py
+  and git diff --check passed. Global installation and Linux verification
+  predate this change. The user confirmed the visible warning at 1%
+  in their terminal. The user heard no sound from the direct BEL test.
+  macOS afplay -v 0.5 /System/Library/Sounds/Glass.aiff exited successfully.
+  Next confirm whether the user heard Glass. No audio settings changed.
+
+## Earlier handoff · 2026-12-21 · Claude terminal closure recovery
+
+- Updated this log, ROADMAP.md and MANUAL_TESTS.md. lsof, ps and pgrep
+  found no remaining Claude client or sleep. A minute after submission,
+  git diff and git ls-files -s still showed only one cherry, unchanged
+  colors.txt and original index. capture --json showed no reply.
+- resume --share blocked while uncertain. After checkpoint --reviewed
+  and next, recover codex --share and export codex 2 --stdout preserved
+  the session, partial edit and missing reply warning. Status returned
+  to pending. No replay or live Codex submission. No crash signal observed.
+- .venv/bin/pytest -q --tb=short tests/test_recovery.py tests/test_supervisor.py
+  tests/test_auto_switch.py passed (77 tests). git diff --check passed.
+- Next observe the optional Codex usage warning with existing usage.
+  Do not consume quota to trigger a warning or force exhaustion.
+
+## Earlier handoff · 2026-12-21 · Codex continued after terminal closure
+
+- Updated this log, MANUAL_TESTS.md and ROADMAP.md. After the dedicated
+  terminal closed, lsof and ps showed the Codex client gone but the shared
+  daemon still running zsh and sleep. Git showed only cherry and capture
+  --json showed an unanswered prompt. Status was uncertain.
+- After sleep exited, git diff showed red and cherry once each with the
+  original index. Only later did capture --json and history show a paired
+  reply for revision 1. No replay, checkpoint or second agent. This was
+  completion after client exit. Native crash recovery remains unverified.
+- Next repeat terminal closure with Claude in a separate window at
+  /private/tmp/continuum-claude-loss.AfDnWFCG. hooks claude --failures
+  --check passed. lsof showed PID 4623 (2.1.353) in the trial. Git matched
+  the baseline, capture --json showed no prompt and export claude 1
+  --stdout passed. Native trust and hook delivery remain unverified.
+  Check process exit, both files and late events after terminal closure.
+
+## Earlier handoff · 2026-12-21 · Codex manual denial recovery
+
+- Updated this log and ROADMAP.md. After the reported denial and exit,
+  lsof showed no native agent in the trial directory. git diff and
+  git ls-files -s confirmed unchanged files and index. capture --json
+  and history showed an unanswered prompt, no explicit denial event
+  and no automatic switch. resume --share blocked while uncertain.
+- checkpoint --reviewed, next, recover claude --share and export claude
+  2 --stdout preserved the session and no-retry instruction. Status
+  returned to pending. No Claude submission. git diff --check passed.
+- Next test Codex terminal closure in a dedicated window using
+  /private/tmp/continuum-codex-loss.qDOZe6yQ. hooks codex --check
+  passed. doctor --codex-hooks confirmed both hooks trusted and enabled.
+  lsof showed Codex PID 2759 before submission. Git baseline matched,
+  capture --json showed no prompt and export codex 1 --stdout passed.
+  Next verify process exit and partial work after terminal closure.
+
+## Earlier handoff · 2026-12-21 · Codex denial inconclusive
+
+- User saw no approval prompt. capture --json and history showed a paired
+  revision 1 and a reply reporting approval. git diff and git ls-files -s
+  confirmed one cherry line, untouched colors.txt and unchanged index.
+  No switch occurred. The reviewer for this specific edit is unverified.
+- Local Codex configuration selects auto_review. Checked the installed
+  0.178.0 CLI help and generated ConfigReadResponse schema. Updated
+  MANUAL_TESTS.md with a session-only manual reviewer option. No global
+  changes. After reported exit, lsof and ps showed only the shell and
+  shared daemon helpers in the previous trial directory.
+- Prepared revision 1 in /private/tmp/continuum-codex-manual.4KMWU8MS.
+  git ls-files -s matched the baseline, git diff --exit-code and hooks
+  codex --check passed. After launch, doctor --codex-hooks confirmed both
+  hooks trusted and enabled. capture --json showed no matching prompt
+  and export codex 1 --stdout passed. Next deny the edit if prompted,
+  then check capture, history and Git. Manual review remains unverified.
+
+## Earlier handoff · 2026-12-21 · Claude partial edit recovery
+
+- Updated this log and ROADMAP.md. After user-reported interruption,
+  lsof showed no Claude process in the trial directory and pgrep found
+  no sleep process. git diff and git ls-files -s confirmed one cherry
+  line, untouched colors.txt and unchanged index. capture --json and
+  history showed one unanswered prompt without a cancellation event.
+- resume --share blocked while uncertain. After checkpoint --reviewed
+  and next, recover codex --share and export codex 2 --stdout preserved
+  the session, partial edit and missing reply warning. Status returned
+  to pending. No replay or live Codex submission.
+- Next test Codex permission denial in a fresh trial. hooks codex --check
+  passed. doctor --codex-hooks reported both hooks trusted and enabled.
+  git diff, git ls-files -s and export codex 1 --stdout confirmed the
+  baseline and revision. Hook delivery and denial remain unverified.
+  Record the test as inconclusive if no approval appears.
+
+## Earlier handoff · 2026-12-21 · Codex partial edit recovery
+
+- Updated this log and ROADMAP.md. After user-reported interruption,
+  git diff and git ls-files -s verified one cherry line, untouched
+  colors.txt and unchanged index. No sleep process remained. Shared
+  daemon helpers still had the trial as cwd. capture --json showed
+  one unanswered Codex prompt, no explicit cancellation event.
+- resume --share blocked while uncertain. After checkpoint --reviewed
+  and next, recover claude --share and export claude 2 --stdout preserved
+  the session, pending status, partial edit and missing reply warning.
+  No replay or Claude submission. git diff --check passed in the checkout.
+- Next run the equivalent Claude interruption in a separate prepared
+  trial. hooks claude --failures --check passed and revision 1 is ready.
+
+## Earlier handoff · 2026-12-21 · Reviewed recovery after Claude denial
+
+- After exit, lsof showed no native agent in the trial directory.
+  capture --json showed no late reply. resume --share refused as expected.
+  Saved checkpoint --reviewed and next with explicit no-retry instructions.
+  switch codex --share and export codex 2 --stdout preserved the original
+  objective, missing reply and review in the same pending session.
+  git diff --exit-code and git ls-files -s confirmed unchanged files.
+  No Codex submission. The denial was user-reported, not a typed event.
+- Only this log changed in the checkout. Prepared a separate Codex
+  cancellation trial with staged fruit.txt and colors.txt, hooks codex
+  --check and start revision 1. After Codex opened, doctor --codex-hooks
+  outside the sandbox confirmed both hooks trusted and enabled. Verified
+  both staged blobs, clean working diff and export codex 1 --stdout.
+  Next check partial edits and capture after the user interrupts the wait.
+
+## Earlier handoff · 2026-12-21 · Claude denial observation
+
+- After the user reported denying the edit, git ls-files -s matched
+  both initial blobs and git diff --exit-code passed. capture --json,
+  history and status showed Claude revision 1 submitted, no reply or
+  explicit failure, task uncertain. export claude 1 --stdout correctly
+  refused the stale revision. No switch occurred. No quota watch ran,
+  so this does not verify active quota routing or a typed denial.
+- Only this log changed. After Claude exits, recheck Git and late events
+  before a reviewed checkpoint. Verify recovery without retrying the edit.
+
+## Earlier handoff · 2026-12-21 · Claude denial trial setup
+
+- Prepared a separate temporary Git project with staged fruit.txt and
+  colors.txt. Claude Code 2.1.353 lists manual mode. hooks claude
+  --failures --check confirmed all three commands. start --provider
+  claude --share and export claude 1 --stdout succeeded.
+- Only this log changed during setup. No watch or model call started.
+  Next confirm a native edit denial with the user, check Git against
+  the staged baseline and inspect capture, history and status. Without
+  an approval prompt the denial test remains unverified.
+
+## Earlier handoff · 2026-12-21 · Reverse watch passed
+
+- Updated this log and ROADMAP.md. The watch exited successfully.
+  capture --json and history confirmed Claude revision 2 paired with
+  CONTINUUM_WATCH_OK and local_turn_switch in the same recorded second.
+  Claude model unknown. No unmatched prompts or replies.
+- status and export codex 3 --stdout confirmed the original session,
+  pending objective and Codex preference. git status --short was empty.
+  Both directions verified with history excluded. No native launch,
+  quota trigger or further prompt. Next close Claude and prepare a
+  separate denial and cancellation trial per MANUAL_TESTS.md section 3.
+
+## Earlier handoff · 2026-12-21 · Native Codex watch passed
+
+- Updated this log and ROADMAP.md. After manual submission, history and
+  capture --json confirmed paired Codex revision 1 (gpt-6.3-astra),
+  CONTINUUM_WATCH_OK and local_turn_switch one second later.
+- Watch exited successfully. status and export claude 2 --stdout verified
+  the same session and pending objective, Claude preferred, no excerpts.
+  git status --short was empty. No Claude launch or quota trigger tested.
+- User closed Codex. Shared daemon helpers still had the trial as cwd.
+  Installed and checked hooks claude --failures in the trial only.
+  Revalidated Claude revision 2 and armed the reverse one-hour offline
+  watch without history. Next check native trust and user submission,
+  then capture --json and export codex 3 --stdout.
+
+## Earlier handoff · 2026-12-21 · Watch trial setup
+
+- Only docs/DEVELOPMENT_STATE.md changed in the checkout. The global
+  command lacks auto-switch. Use the checkout's .venv/bin/continuum.
+- .venv/bin/pytest -q tests/test_auto_switch.py passed 23 offline tests.
+  Prepared Codex revision 1 in an isolated temporary Git repository.
+  hooks codex --check confirmed both commands. No native prompt sent.
+- After the user opened Codex, doctor --codex-hooks outside the sandbox
+  confirmed both hooks trusted and enabled. export codex 1 --stdout
+  succeeded. Started auto-switch --share --no-history --hours 1 in the
+  trial. Next check capture and Claude revision 2 after manual submission.
+  Native delivery during the watch remains unverified.
+
+## Earlier handoff · 2026-12-21 · Overnight guide
 
 - Updated README.md and docs/COMMANDS.md with dashboard and CLI setup,
   trigger selection, morning review and recovery. Documentation only.

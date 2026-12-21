@@ -183,3 +183,200 @@ def test_dashboard_review(state, monkeypatch):
     screen.view.assert_called_once()
     assert screen.view.call_args.args[1] == state.verify_revision("claude", 2)
     assert "Fixed leap year" not in screen.view.call_args.args[1]
+
+
+@pytest.mark.parametrize("when", ["during_probe", "between_polls"])
+def test_limit_watch_rejects_late_file_edit(state, when):
+    pair(state)
+    before = state.status()
+
+    def edit(*_):
+        (state.root / "dirty.txt").write_text("late edit by another process")
+        return Usage(included=False, limit_reason="rate limit reached")
+
+    if when == "during_probe":
+        auto_switch.probe.side_effect = edit
+    else:
+        auto_switch.probe.side_effect = [Usage(included=True)]
+        auto_switch.time.sleep.side_effect = edit
+    result = run("--share", "--on-limit")
+    assert result.exit_code == 1 and "Worktree changed" in result.stderr
+    auto_switch.probe.assert_awaited_once()
+    after = state.status()
+    assert after.data == before.data
+    assert after.revision == before.revision
+    assert after.watermark == before.watermark
+    assert (state.root / "dirty.txt").read_text() == "late edit by another process"
+
+
+@pytest.mark.parametrize("source", ["codex", "claude"])
+def test_expiry_while_saving_rolls_back_switch(state, monkeypatch, source):
+    pair(state, source)
+    before = state.status()
+    handoff = state._handoff
+
+    def delayed(*args, **kwargs):
+        body = handoff(*args, **kwargs)
+        auto_switch.time.time.return_value = 10**12
+        return body
+
+    monkeypatch.setattr(Store, "_handoff", lambda self, *a, **kw: delayed(*a, **kw))
+    result = run("--share")
+    assert result.exit_code == 1 and "expired" in result.stderr
+    after = state.status()
+    assert after.data == before.data
+    assert after.revision == before.revision
+    assert after.watermark == before.watermark
+
+
+def end_session(state, provider="codex", native="native", reason="other"):
+    import json
+
+    return CliRunner().invoke(
+        cli.app,
+        ["hook", provider],
+        input=json.dumps(
+            {
+                "hook_event_name": "SessionEnd",
+                "cwd": str(state.root),
+                "session_id": native,
+                "reason": reason,
+                "transcript_path": "private-transcript",
+            }
+        ),
+    )
+
+
+@pytest.mark.parametrize("provider,reason", [("codex", "other"), ("claude", "prompt_input_exit")])
+def test_session_end_watch(state, provider, reason):
+    runner = CliRunner()
+    hooks = ["hooks", provider, "--session-end"]
+    assert runner.invoke(cli.app, [*hooks, "--install"]).exit_code == 0
+    assert "SessionEnd: configured" in runner.invoke(cli.app, [*hooks, "--check"]).stdout
+    pair(state, provider)
+    before = state.status()
+
+    def finish(_):
+        assert end_session(state, provider, "unrelated", reason).exit_code == 0
+        assert state.status() == before
+        assert end_session(state, provider, reason=reason).exit_code == 0
+        ended = state.status()
+        assert ended.last_action == "session_end" and ended.data == before.data
+        assert end_session(state, provider, reason=reason).exit_code == 0
+        assert state.status() == ended
+
+    auto_switch.time.sleep.side_effect = finish
+    result = run("--share", "--after-session")
+    assert result.exit_code == 0, result.output
+    assert "Waiting for SessionEnd" in result.stdout
+    assert state.status().last_action == "local_session_switch"
+    target = "claude" if provider == "codex" else "codex"
+    assert "private-transcript" not in state.verify_revision(target, 2)
+    assert auto_switch.probe.await_count == 0
+
+
+def test_session_end_requires_configuration(state):
+    pair(state)
+    assert "--session-end --check" in run("--share", "--after-session").stderr
+    assert state.status().revision == ("codex", 1)
+
+
+def test_exit_without_reply_cannot_switch(state):
+    cli.install_hooks(state.root, "codex", session_end=True)
+    body = state.handoff("codex")
+    state.record(Event("codex", "native", "t", "prompt", "unknown", body))
+    assert end_session(state).exit_code == 0
+    state.record(Event("codex", "native", "t", "assistant", "unknown", "late"))
+    assert run("--share", "--after-session").exit_code == 1
+    assert state.status().revision == ("codex", 1)
+
+
+def test_session_end_waits_before_quota_and_rechecks_git(state):
+    cli.install_hooks(state.root, "codex", session_end=True)
+    pair(state)
+
+    def finish(_):
+        (state.root / "dirty.txt").write_text("another edit")
+        assert end_session(state).exit_code == 0
+
+    auto_switch.time.sleep.side_effect = finish
+    result = run("--share", "--after-session", "--on-limit")
+    assert "Worktree changed" in result.stderr
+    auto_switch.probe.assert_not_awaited()
+    assert state.status().revision == ("codex", 1)
+
+
+def test_no_session_end_on_clear_or_late_exit(state):
+    pair(state, "claude")
+    before = state.status()
+    assert end_session(state, "claude", reason="clear").exit_code == 1
+    assert state.status() == before
+    assert run("--share").exit_code == 0
+    assert end_session(state, "claude").exit_code == 0
+    state.verify_revision("codex", 2)
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_after_exit_waits_for_last_group_member(state, monkeypatch, provider):
+    import sys
+
+    cli.install_hooks(state.root, provider, session_end=True)
+    pair(state, provider)
+    program = [sys.executable, "-I", "-c", "input()"]
+    with subprocess.Popen(program, stdin=subprocess.PIPE, process_group=0) as leader:
+        with subprocess.Popen(program, stdin=subprocess.PIPE, process_group=leader.pid) as helper:
+            monkeypatch.setattr(cli, "foreground_agent_group", lambda _: leader.pid)
+            assert end_session(state, provider).exit_code == 0
+            before = state.status()
+            leader.communicate(b"exit\n", timeout=3)
+
+            def finish(_):
+                assert state.status() == before
+                assert helper.poll() is None
+                with state.writer():
+                    helper.communicate(b"exit\n", timeout=3)
+
+            auto_switch.time.sleep.side_effect = finish
+            result = run("--share", "--after-exit")
+            assert result.exit_code == 0, result.output
+            assert "Waiting for the native process group" in result.stdout
+            auto_switch.time.sleep.assert_called_once()
+            assert state.status().last_action == "local_exit_switch"
+            target = "claude" if provider == "codex" else "codex"
+            assert "exit_group" not in state.verify_revision(target, 2)
+            assert b"exit_group" not in state.export_history(limit=20, notes=True, save=False)
+
+
+@pytest.mark.parametrize("group", [None, 0, -1, 1, 2**31, True, "123"])
+def test_after_exit_refuses_missing_or_invalid_evidence(state, group):
+    cli.install_hooks(state.root, "codex", session_end=True)
+    pair(state)
+    state.record(Event("codex", "native", "", "session_end", "unknown", "other"), exit_group=group)
+    before = state.status()
+    result = run("--share", "--after-exit", "--on-limit")
+    assert result.exit_code == 1 and "group" in result.stderr
+    auto_switch.probe.assert_not_awaited()
+    assert state.status() == before
+
+
+@pytest.mark.parametrize("race", ["reused", "edit", "timeout", "denied"])
+def test_after_exit_rechecks_before_commit(state, monkeypatch, race):
+    cli.install_hooks(state.root, "codex", session_end=True)
+    pair(state)
+    state.record(Event("codex", "native", "", "session_end", "unknown", "other"), exit_group=123)
+    before = state.status()
+    checks = Mock(side_effect=[True, False] if race == "reused" else [False, True])
+    monkeypatch.setattr(auto_switch, "group_departed", checks)
+    if race == "denied":
+        checks.side_effect = PermissionError("group access denied")
+    if race == "edit":
+        auto_switch.time.sleep.side_effect = lambda _: (state.root / "dirty.txt").write_text("late")
+    if race == "timeout":
+        auto_switch.time.sleep.side_effect = lambda _: setattr(
+            auto_switch.time.time, "return_value", 10**12
+        )
+    result = run("--share", "--after-exit")
+    assert result.exit_code == 1 and result.stderr
+    assert state.status() == before
+    if race == "reused":
+        assert checks.call_count == 2

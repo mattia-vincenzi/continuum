@@ -24,10 +24,11 @@ CLAUDE_FAILURES = {
 }
 
 
-def hook_events(provider: str, failures: bool) -> tuple[str, ...]:
+def hook_events(provider: str, failures: bool, session_end: bool = False) -> tuple[str, ...]:
     if failures and provider != "claude":
         raise ValueError("Failure capture is available only for Claude.")
-    return (*HOOK_EVENTS, "StopFailure") if failures else HOOK_EVENTS
+    events = (*HOOK_EVENTS, "StopFailure") if failures else HOOK_EVENTS
+    return (*events, "SessionEnd") if session_end else events
 
 
 HOOK_FILES = {"codex": "hooks.json", "claude": "settings.local.json"}
@@ -64,6 +65,13 @@ def parse_hook(provider: str, root: Path, raw: bytes) -> Event:
     cwd = Path(field("cwd"))
     if not cwd.is_absolute() or not cwd.resolve(strict=True).is_relative_to(root):
         raise ValueError("Wrong project")
+    if data.get("hook_event_name") == "SessionEnd" and provider in HOOK_FILES:
+        reason = field("reason")
+        allowed = ("other",) if provider == "codex" else ("other", "prompt_input_exit")
+        if reason not in allowed:
+            raise ValueError("Unsupported session end reason")
+        # No turn ID is supplied. Reserve the empty key for one end per session.
+        return Event(provider, identifier("session_id"), "", "session_end", "unknown", reason)
     if provider == "codex":
         turn = identifier("turn_id")
         model = identifier("model") if data.get("model") else "unknown"
@@ -92,12 +100,18 @@ def hook_command(provider: str) -> str:
 
 
 def hook_settings(
-    provider: str, *, status_line: bool = False, threshold: int = 80, failures: bool = False
+    provider: str,
+    *,
+    status_line: bool = False,
+    threshold: int = 80,
+    failures: bool = False,
+    session_end: bool = False,
 ) -> str:
     command = {"type": "command", "command": hook_command(provider)}
-    settings: dict[str, object] = {
-        "hooks": {name: [{"hooks": [command]}] for name in hook_events(provider, failures)}
-    }
+    hooks = {name: [{"hooks": [command]}] for name in hook_events(provider, failures)}
+    settings: dict[str, object] = {"hooks": hooks}
+    if session_end:
+        settings["hooks"] = {**hooks, "SessionEnd": [{"hooks": [{**command, "timeout": 3}]}]}
     if status_line:
         if provider != "claude" or not 1 <= threshold <= 100:
             raise ValueError("Status line requires Claude and a threshold from 1 to 100.")
@@ -125,10 +139,15 @@ def install_hooks(
     status_line: bool = False,
     threshold: int = 80,
     failures: bool = False,
+    session_end: bool = False,
 ) -> Path:
     """Create new project settings only. Never merge or replace existing files."""
     settings = hook_settings(
-        provider, status_line=status_line, threshold=threshold, failures=failures
+        provider,
+        status_line=status_line,
+        threshold=threshold,
+        failures=failures,
+        session_end=session_end,
     )
     directory = root / f".{provider}"
     directory.mkdir(mode=0o700, exist_ok=True)
@@ -148,7 +167,9 @@ def install_hooks(
     return directory / filename
 
 
-def configured_hooks(root: Path, provider: str, *, failures: bool = False) -> set[str]:
+def configured_hooks(
+    root: Path, provider: str, *, failures: bool = False, session_end: bool = False
+) -> set[str]:
     """Recognize generated hook commands in the local project file."""
     command = hook_command(provider)
     filename = HOOK_FILES[provider]
@@ -184,7 +205,7 @@ def configured_hooks(root: Path, provider: str, *, failures: bool = False) -> se
         raise ValueError("Expected a hooks object in project hook settings.")
 
     configured = set()
-    for event in hook_events(provider, failures):
+    for event in hook_events(provider, failures, session_end):
         groups = hooks.get(event, [])
         if not isinstance(groups, list):
             continue

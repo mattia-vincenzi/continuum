@@ -361,3 +361,48 @@ def test_verify_ignores_link_target_and_private_files(state):
     assert "sensitive" not in body and "link\\nline" in body
     private.write_text("new secret")
     state.verify_revision("claude", 1)
+
+
+@pytest.mark.parametrize(
+    "image,provider,accepted",
+    [
+        ("/bin/codex", "codex", True),
+        ("/some path/claude/versions/2.1.353", "claude", True),
+        ("/bin/claude", "codex", False),
+        ("/bin/notcodex", "codex", False),
+        ("/bin/node", "codex", False),
+    ],
+)
+def test_foreground_hook_ancestors(monkeypatch, image, provider, accepted):
+    import os
+
+    from continuum import supervisor
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "getppid", lambda: 333)
+
+    def ps(argv, **kwargs):
+        assert argv[-1] == "ppid=,pgid=,tpgid=,uid=,comm="
+        assert argv[2] == "-p" and kwargs["timeout"] <= 0.6
+        row = {"333": "222 333 222", "222": "111 222 222"}[argv[3]]
+        binary = "/bin/sh" if argv[3] == "333" else image
+        return subprocess.CompletedProcess(argv, 0, f"{row} {os.getuid()} {binary}\n")
+
+    monkeypatch.setattr(subprocess, "run", ps)
+    assert supervisor.foreground_agent_group(provider) == (222 if accepted else None)
+
+
+@pytest.mark.parametrize("row", ["1 222 -1", "1 221 221", "invalid", "1 222 223"])
+def test_unverified_foreground_group(monkeypatch, row):
+    import os
+
+    from continuum import supervisor
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "getppid", lambda: 222)
+
+    def ps(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, 0, f"{row} {os.getuid()} /bin/codex\n")
+
+    monkeypatch.setattr(subprocess, "run", ps)
+    assert supervisor.foreground_agent_group("codex") is None

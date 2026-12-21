@@ -42,7 +42,10 @@ def check_handoffs(binary: Path, repo: Path) -> None:
         for name, field, content in (
             ("UserPromptSubmit", "prompt", prompt),
             ("Stop", "last_assistant_message", reply),
+            ("SessionEnd", "reason", "other"),
         ):
+            if name == "SessionEnd":
+                event = {"cwd": str(repo), "session_id": session}
             command = shlex.split(hooks[name][0]["hooks"][0]["command"])
             result = subprocess.run(
                 command,
@@ -56,8 +59,8 @@ def check_handoffs(binary: Path, repo: Path) -> None:
 
     for provider in ("codex", "claude"):
         extra = ["--failures"] if provider == "claude" else []
-        run("hooks", provider, "--install", *extra)
-        run("hooks", provider, "--check", *extra)
+        run("hooks", provider, "--session-end", "--install", *extra)
+        run("hooks", provider, "--session-end", "--check", *extra)
         run("model", provider, f"simulated-{provider}-preference")
 
     session = re.search(rb"\b[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\b", run("status").stdout)
@@ -111,6 +114,16 @@ def check_handoffs(binary: Path, repo: Path) -> None:
         ("codex", 3),
         ("claude", 4),
     ]
+    assert b"--sound" in run("usage", "--help").stdout
+    for provider, revision in (("codex", 5), ("claude", 6)):
+        switched = run("auto-switch", "--share", "--no-history", "--after-session", "--hours", "1")
+        assert f"Prepared {provider} revision {revision} locally".encode() in switched.stdout
+        prompt = run("export", provider, str(revision), "--stdout").stdout.decode()
+        assert "Task for alpha" in prompt and "Recent evidence" not in prompt
+        assert "Review complete." not in prompt and "Local switch verified." not in prompt
+        assert first.name in prompt and second.name in prompt
+        if provider == "codex":
+            turn(provider, "simulated-codex-auto", prompt, "Local switch verified.")
     assert session[0] in run("status").stdout
     assert first.read_text() == "first draft" and second.read_text() == "second draft"
     assert not (repo / ".continuum" / "HANDOFF.md").exists()
@@ -179,7 +192,7 @@ def main() -> None:
                 system = platform.freedesktop_os_release().get("PRETTY_NAME", system)
         print(f"Verified on {system} {platform.machine()} with kernel {platform.release()}.")
         print("Isolated installation, private state and two independent Git projects verified.")
-        print("Simulated native hooks, verified prompt exports and round-trip handoffs passed.")
+        print("Simulated hooks, exports, manual and automatic local handoffs passed.")
 
 
 if __name__ == "__main__":

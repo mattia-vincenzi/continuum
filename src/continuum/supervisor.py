@@ -32,6 +32,54 @@ def exclusive(root: Path) -> Iterator[None]:
         os.close(fd)
 
 
+def foreground_agent_group(provider: str) -> int | None:
+    """Best-effort SessionEnd evidence from the hook's own ancestors only."""
+    pid = os.getppid()
+    deadline = time.monotonic() + 0.6
+    try:
+        for _ in range(6):
+            if pid <= 1 or time.monotonic() >= deadline:
+                return None
+            # Never request command arguments, environment or a process listing.
+            row = subprocess.run(
+                ["/bin/ps", "-ww", "-p", str(pid), "-o", "ppid=,pgid=,tpgid=,uid=,comm="],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=max(0.001, deadline - time.monotonic()),
+            ).stdout
+            parent, group, foreground, uid, image = row.strip().split(None, 4)
+            if int(uid) != os.getuid():
+                return None
+            path = Path(image) if sys.platform == "darwin" else Path(f"/proc/{pid}/exe").readlink()
+            # The native Claude installer symlinks claude to a versioned binary.
+            if path.name == provider or (
+                provider == "claude"
+                and path.parent.parts[-2:] == ("claude", "versions")
+                and path.name[:1].isdigit()
+            ):
+                if path.is_absolute() and pid == int(group) == int(foreground):
+                    return pid
+                return None
+            if path.name not in {"sh", "bash", "zsh", "dash", "env"}:
+                return None
+            pid = int(parent)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def group_departed(group: int) -> bool:
+    """Both the original leader and its group must be absent. Never send a signal."""
+    if not 1 < group <= 2**31 - 1:
+        raise ValueError("Invalid native process group.")
+    try:
+        os.kill(group, 0)
+    except ProcessLookupError:
+        return not group_exists(group)
+    return False
+
+
 def group_exists(group: int) -> bool:
     if group <= 1:
         raise ValueError("Invalid process group. Inspect local state.")

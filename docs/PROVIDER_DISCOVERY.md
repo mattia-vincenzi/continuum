@@ -242,6 +242,49 @@ The probe and simulated transport require both fields and allow a single
 optional trailing slash. This checks reported settings only. Effective
 routing, approval handling and spending guarantees remain open under ADR 001.
 
+## 2026-12-21 · Session end evidence
+
+[Codex hooks](https://learn.chatgpt.com/docs/hooks) and
+[Claude hooks](https://code.claude.com/docs/en/hooks#sessionend)
+provide SessionEnd with a session ID and reason. Codex CLI 0.178.0
+lists sessionEnd in HooksListResponse. The adapter accepts only other
+for Codex and other or prompt_input_exit for Claude. Clear and logout
+cannot trigger preparation. A session end has no turn ID. It is
+correlated by provider, session and journal order. It does not certify
+that a process group stopped. Delivery remains subject to native trust
+and short hook timeouts.
+
+An initialization attempt over codex app-server proxy timed out.
+No thread metadata was retrieved. In a separate macOS trial, Codex
+0.178.0 with --no-daemon reported other and Claude 2.1.353 reported
+prompt_input_exit after normal exit. In both directions the watch waited
+after the reply and prepared a local revision one second after SessionEnd
+by journal timestamps. Process checks after each switch found the observed
+client gone. No automatic dispatch or proof of process exit at hook time.
+
+## 2026-12-21 · Managed launch recheck
+
+The installed Claude Code 2.1.353 help scopes `--max-budget-usd` to API
+calls in print mode and reports that non-interactive use skips the
+workspace trust dialog. The installed Codex CLI 0.178.0 help and generated
+ThreadStartParams and TurnStartParams schemas did not establish an
+enforceable subscription-only turn. The shared Codex daemon completed
+an edit after the terminal closed in a local trial. Keep the ADR 001
+launch gates in place. No live prompt was used for this recheck.
+
+## 2026-12-21 · Initial Codex workspace routing
+
+Codex CLI 0.178.0 emitted `account/updated` while answering `account/read`
+with ChatGPT auth and reason `workspaceRoutingReady`. Its generated
+`AccountUpdatedNotification` schema describes initial routing for the
+same authenticated owner. The previous probe returned unknown here.
+The metadata probe now drains the outstanding reply and discards any
+snapshot spanning this notification. It accepts a single such event,
+then requires fresh configuration, ChatGPT identity and usage checks.
+Repeated or ambiguous updates still invalidate the check. The supervised
+turn transport remains unchanged. A live metadata check returned both
+windows and triggered the test threshold without a model turn.
+
 ## 2026-12-19 · Codex updates during usage checks
 
 Simulated `account/updated`, `account/rateLimits/updated` and `error`

@@ -179,6 +179,12 @@ codex with claude as needed. Keep normal native permissions.
   requests approval. Deny the edit. If no approval appears, mark the
   check unverified. Check Git and capture. A denial must never trigger
   a quota switch. An explanatory reply may pair normally.
+  For Codex 0.178.0, request manual review for this session only in
+  the disposable repository with
+  `codex -s read-only -a on-request -c 'approvals_reviewer="user"'`.
+  The model decides whether to request approval. With automatic review,
+  an edit may succeed without a visible prompt. Check the actual diff.
+  If the edit succeeded, exit and use a fresh folder for any retry.
 - **Cancellation.** Prepare the following revision, review and submit once.
 
 ```bash
@@ -199,6 +205,13 @@ A late reply can pair. A gap alone cannot prove cancellation.
   descendants actually exited. If still running, stop them normally.
   Record observed exit separately from UI cancellation. A terminal close
   alone does not establish a crash. Never kill unrelated processes.
+  On macOS we observed a Codex daemon finish both edits after the client
+  exited. The final reply arrived after the second edit. Recheck Git,
+  capture and native activity even if the terminal has closed. In the
+  Claude trial the process exited with only the first edit and no reply.
+  If the turn completed,
+  record completion and skip recovery. If activity remains uncertain,
+  leave the checkpoint untouched and keep the other agent stopped.
 
 If a prompt lacks a reply or a failure was recorded, check that
 `"$CT" resume --share` refuses. After confirming all processes stopped,
@@ -227,7 +240,14 @@ label when applicable. No replay should occur. No further submission needed.
   `"$CT" recover codex --model "AVAILABLE_MODEL" --share` with the correct
   provider and an available ID. Verify a fresh revision preserves work.
   Never reopen an obsolete thread to test this.
-- **Warning.** Optionally run `"$CT" usage --watch --bell` for Codex.
+- **Warning.** Try `"$CT" usage --warn-at 1 --bell` in a terminal for
+  one online check without a model prompt. If either usage window is
+  at least 1% used, expect a switch suggestion. The terminal may mute
+  the bell. If silent, run `printf '\a'` in the same terminal to test
+  sound locally. On macOS try `"$CT" usage --warn-at 1 --sound` to play
+  Glass independently of the terminal bell when a warning appears.
+  Unknown data cannot verify the threshold. Do not spend
+  credits to force a warning. Optionally run `"$CT" usage --watch --bell` for Codex.
   Stop with Ctrl-C. Check Claude's optional status line when available.
   Unknown stays unknown. A threshold warning cannot authorize a switch.
 - **Natural limit.** Stop submitting. Record the time, provider, version,
@@ -238,6 +258,22 @@ label when applicable. No replay should occur. No further submission needed.
   Never purchase credits or retry to reproduce the limit.
 - **Auth, network or server error.** Record the category separately.
   Never share raw errors. Do not break working credentials to force a test.
+
+## Foreground exit check on macOS
+
+1. Use a fresh disposable project and the same checkout for hooks and
+   the watch. Install and check the optional [SessionEnd hook](COMMANDS.md#wait-for-a-session-end).
+2. Prepare a text-only revision. Start
+   `"$CT" auto-switch --share --after-exit --no-history --hours 1`.
+   Open `codex --no-daemon` or `claude` in a separate terminal in that
+   project and review native trust, permissions and billing.
+3. Only with approval for a live turn, submit the exact revision once.
+   After the reply, check that the watch is still waiting. Exit normally.
+4. Check `"$CT" history --limit 4` for `session_end` with an exit group
+   and then `local_exit_switch`. Check Git and confirm the same logical
+   session, a single new local revision and no new agent. Repeat in the
+   reverse direction. Missing group evidence must leave the revision
+   unchanged. Record the block and inspect processes manually.
 
 ## Record each result
 

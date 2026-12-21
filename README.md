@@ -97,6 +97,11 @@ Keep Continuum open and the computer awake while you submit the reviewed
 prompt in the native CLI. After one captured reply, Continuum prepares the
 other provider's prompt. You start that agent yourself.
 
+Choose **after-session** to wait for the same native session to end as
+well. **after-exit** additionally waits for the foreground process group
+to disappear. Both require the optional `--session-end` hook. Check for
+detached commands before starting the next agent.
+
 See the [overnight guide](docs/COMMANDS.md#one-time-local-auto-switch)
 for the optional Codex limit check and morning recovery.
 
@@ -115,6 +120,7 @@ for the optional Codex limit check and morning recovery.
 | `continuum history` | Review recorded activity |
 | `continuum export-history` | Preview current task metadata as JSONL |
 | `continuum usage --watch --bell` | Check Codex usage online every five minutes and warn at 80% |
+| `continuum usage --watch --sound` | Play Glass on new Codex warnings independently of the terminal bell (macOS) |
 | `continuum hooks claude --status-line` | Preview optional Claude usage warnings |
 | `continuum config` | Show the warning threshold and handoff size limit |
 

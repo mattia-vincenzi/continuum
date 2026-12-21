@@ -28,16 +28,18 @@ Troubleshooting: missing binaries → follow official install docs; unknown quot
 
 ## Verified versions on the target Mac
 
-The user-level command was updated on 2026-12-19 from this checkout.
-Its installed Python files matched the workspace and the simulated
-roundtrip passed in a disposable Git project. The version remains
+The user-level command was updated on 2026-12-21 from the verified wheel.
+All 17 installed Python modules matched the workspace. Simulated manual
+and automatic local handoffs passed in a disposable Git project. The version remains
 0.1.0.dev0 across development builds.
 
 The user-level install was verified on macOS arm64 with Python 3.14.5,
 uv 0.11.14 and Git 2.54.0. The isolated installation and simulated roundtrip
 also passed with Python 3.12.13. Manual capture was exercised with Codex CLI
-0.178.0 and Claude Code 2.1.352. Managed launch and automatic switching
-remain fixture-only. See [Provider discovery](PROVIDER_DISCOVERY.md) for
+0.178.0 and Claude Code 2.1.352 and 2.1.353. On 2026-12-21 the updated
+wheel passed isolated installation on macOS arm64 with Python 3.12 and
+3.14. Local automatic handoff preparation worked in both directions.
+Managed launch remains fixture-only. See [Provider discovery](PROVIDER_DISCOVERY.md) for
 the evidence and [MVP acceptance](MVP.md) for open native checks.
 
 Generated hooks reference the Python executable from the installation that
@@ -54,7 +56,9 @@ then checks independent handoffs and unchanged AGENTS.md and CLAUDE.md.
 In one repository it executes generated hook commands with simulated native
 input, keeps two uncommitted fixture files, and checks incremental returns
 to both providers, model preferences, exact prompt export and stale revision
-rejection. The test removes its temporary directory on exit. It makes no
+rejection. It also checks for the sound option and prepares local automatic
+handoffs in both directions without history. The test removes its temporary
+directory on exit. It makes no
 provider requests and requires no provider login.
 Use `--python 3.12` to test the minimum supported minor version. A missing
 interpreter is downloaded into the temporary test directory.

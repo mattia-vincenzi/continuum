@@ -3,7 +3,7 @@
 import json
 import shlex
 import subprocess
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from typer.testing import CliRunner
@@ -149,3 +149,43 @@ def test_redirected_bell_disabled(monkeypatch):
     monkeypatch.setattr(cli, "probe", AsyncMock(return_value=Usage(primary=95)))
     result = CliRunner().invoke(cli.app, ["usage", "--bell"])
     assert "95%" in result.stdout and "\a" not in result.stdout
+
+
+def test_macos_sound_only_on_new_warning(monkeypatch):
+    high = Usage(primary=80)
+    low = Usage(primary=79)
+    probe = AsyncMock(side_effect=[low, high, high, low, high, Usage()])
+    monkeypatch.setattr(cli, "probe", probe)
+    monkeypatch.setattr(cli.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(cli.time, "sleep", lambda _: None)
+    play = Mock()
+    monkeypatch.setattr(cli.subprocess, "run", play)
+    result = CliRunner().invoke(cli.app, ["usage", "--watch", "--sound", "--warn-at", "80"])
+    assert result.exit_code == 0 and "paused" in result.stdout
+    assert play.call_count == 2
+    assert play.call_args.args[0] == [
+        "/usr/bin/afplay",
+        "-v",
+        "0.5",
+        "/System/Library/Sounds/Glass.aiff",
+    ]
+    assert play.call_args.kwargs["timeout"] == 5
+
+
+@pytest.mark.parametrize("error", [OSError(), subprocess.TimeoutExpired("afplay", 5)])
+def test_sound_failure_preserves_warning(monkeypatch, error):
+    monkeypatch.setattr(cli, "probe", AsyncMock(return_value=Usage(primary=95)))
+    monkeypatch.setattr(cli.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(cli.subprocess, "run", Mock(side_effect=error))
+    result = CliRunner().invoke(cli.app, ["usage", "--sound", "--warn-at", "80"])
+    assert result.exit_code == 0 and "95%" in result.stdout
+    assert "Could not play" in result.stderr
+
+
+def test_sound_linux_rejected_before_probe(monkeypatch):
+    probe = AsyncMock()
+    monkeypatch.setattr(cli, "probe", probe)
+    monkeypatch.setattr(cli.platform, "system", lambda: "Linux")
+    result = CliRunner().invoke(cli.app, ["usage", "--sound"])
+    assert result.exit_code == 2 and "requires macOS" in result.stderr
+    probe.assert_not_called()

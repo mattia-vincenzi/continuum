@@ -132,6 +132,8 @@ from Git and check the hooks with `continuum hooks codex --check` and
 | Trigger | Direction | When Continuum prepares the handoff |
 | --- | --- | --- |
 | `after-turn` | Codex ↔ Claude | After a matching prompt and reply, with no online quota check |
+| `after-session` | Codex ↔ Claude | After the same pair and a matching SessionEnd notification |
+| `after-exit` | Codex ↔ Claude | After SessionEnd and disappearance of the observed foreground leader and group |
 | `codex-limit-online` | Codex → Claude | After the reply, if Codex also reports a qualifying account limit |
 
 For the CLI equivalent, use `continuum resume --share` for an existing
@@ -162,6 +164,41 @@ Stop the native agent and its children, inspect the files and run
 - **Expired watch or stale revision** — If the task is safe to resume,
   press **s** to choose the target and prepare a fresh revision.
 
+### Wait for a session end
+
+For a new project with private state already excluded from Git, preview
+`continuum hooks codex --session-end` and review the commands. Add
+`--install` to create the file, then run `continuum hooks codex --session-end --check`.
+Use `claude` for the other direction. Existing hook files require manual
+review and merging. Use the same Continuum installation for hooks and
+the watch. Verify trust in the native client.
+
+Run `continuum auto-switch --share --after-session --no-history` after
+preparing a revision. Submit it once in a fresh session. Exit normally
+after the reply. The watch can also start after both events. With
+`--on-limit`, Codex polling starts only after the matching end event.
+An exit without a reply cannot prepare a handoff. A missing end waits
+until timeout. The journal accepts one end per native session ID. Use a
+fresh session for each trial. An end event cannot prove process exit,
+absence of background work or permission to launch another agent.
+
+### Wait for the foreground process group
+
+Use `continuum auto-switch --share --after-exit --no-history` or select
+**after-exit** in the dashboard. This includes the SessionEnd checks
+above. Run the native CLI in its own foreground terminal job. Use
+`codex --no-daemon` where supported. The SessionEnd hook inspects only
+its ancestor chain using process metadata. It records a local numeric
+group ID if it recognizes the provider as the foreground group leader.
+Missing evidence, including older captures, blocks this mode.
+
+Continuum checks the leader and group with signal zero before any optional
+quota check and again before committing the revision. It never terminates
+the job. A surviving group member or a reused ID can delay the watch.
+A matching executable name is only a local observation. Detached children,
+shared daemons and other terminals can still write files. Inspect them
+before starting another agent. This mode cannot authorize native launch.
+
 ### Trigger and timeout rules
 
 The watch accepts exactly one matching prompt and subsequent reply for
@@ -170,6 +207,14 @@ activity, conflicting IDs, failures or a replacement revision block it.
 A missing reply waits until timeout. Inspect `continuum capture` and
 review interruptions with **8**. Ctrl+C cancels. Set a duration from 1
 to 24 hours, default 8. The computer must be awake to process events.
+
+When the watch first sees a complete turn, it records a Git fingerprint
+in memory. It checks it again before each later quota poll and while
+saving the handoff. A mismatch or an expired deadline during preparation
+leaves the provider preference and revision unchanged. Inspect the work
+before preparing a fresh revision. This cannot detect earlier edits,
+ignored files or every change between samples. Stop native processes
+before starting another agent, even if the terminal has closed.
 
 With `--on-limit`, polling begins **after** the reply and repeats every
 five minutes while included usage is allowed. Local preparation requires
@@ -355,7 +400,10 @@ Claude failure capture requires the optional StopFailure hook.
   and ChatGPT URL reported by the isolated App Server before requesting
   account metadata. An unrecognized configuration or an account update,
   rate limit update or error notification during the check leaves usage
-  unknown and pauses `usage --watch`. Check the account in Codex before
+  unknown and pauses `usage --watch`. One exception applies to the first
+  ChatGPT `workspaceRoutingReady` notice. Continuum discards any readings
+  in progress and checks the configuration, identity and limits again.
+  A repeated notice stops the check. Check the account in Codex before
   restarting the monitor. This check does not verify project settings
   or subscription-only billing. No raw RPC messages or account details
   are stored. No model turn.
@@ -434,6 +482,7 @@ sent. Each check starts a local App Server metadata probe. Stop with Ctrl+C.
 ```bash
 continuum usage
 continuum usage --watch --warn-at 80 --bell
+continuum usage --watch --warn-at 80 --sound  # macOS
 continuum prepare claude --share --codex-usage
 ```
 
@@ -444,6 +493,10 @@ usage, a reported spend block or a recognized provider limit. The limit
 reason distinguishes a reported rate limit, depleted workspace credits and
 a reached workspace usage cap. A terminal bell is optional, depends on
 terminal preferences and only sounds on a new warning or switch suggestion.
+On macOS, `--sound` plays Glass through the system audio output on the
+same transitions, even with redirected output. Playback uses afplay at
+half volume without changing system settings. Playback errors leave the
+text warning visible. On Linux use `--bell`. Neither option starts an agent.
 A positive individual spend amount triggers a billing reminder even below
 the threshold. This is a period total and may include other sessions.
 Available credits alone never establish current spending.

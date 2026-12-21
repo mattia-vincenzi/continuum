@@ -72,6 +72,10 @@ def hook_status(result: dict[str, Any], root: Path) -> str:
                 active.add(event)
         expected_events = {"userPromptSubmit", "stop"}
         if expected_events <= active:
+            if "sessionEnd" in active:
+                return "prompt, stop and SessionEnd trusted and enabled (delivery unverified)"
+            if "sessionEnd" in configured:
+                return "prompt and stop trusted and enabled, SessionEnd disabled or untrusted"
             return "both Continuum hooks trusted and enabled (delivery unverified)"
         if expected_events <= configured:
             return "Continuum hook disabled or untrusted"
@@ -153,7 +157,10 @@ async def read_usage(
     if reader is None or writer is None:
         return Usage()
 
+    routing_ready = False
+
     async def request(seq: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        nonlocal routing_ready
         packet = {"id": seq, "method": method, "params": params}
         writer.write(json.dumps(packet).encode() + b"\n")
         await writer.drain()
@@ -163,6 +170,16 @@ async def read_usage(
                 break
             if "id" not in reply:
                 if usage and reply.get("method") in INVALIDATING_NOTIFICATIONS:
+                    update = reply.get("params")
+                    if (
+                        not routing_ready
+                        and reply["method"] == "account/updated"
+                        and isinstance(update, dict)
+                        and update.get("authMode") == "chatgpt"
+                        and update.get("reason") == "workspaceRoutingReady"
+                    ):
+                        routing_ready = True
+                        continue
                     raise ValueError("Codex usage observation invalidated.")
                 continue
             if (
@@ -183,13 +200,24 @@ async def read_usage(
         status = hook_status(await request(4, "hooks/list", {"cwds": [str(root)]}), root)
     if not usage:
         return Usage(hooks=status)
-    config = await request(5, "config/read", {"cwd": str(root)} if root else {})
-    if not standard_endpoint(config.get("config")):
-        return Usage(hooks=status)
-    identity = (await request(2, "account/read", {"refreshToken": False})).get("account")
-    if not isinstance(identity, dict) or identity.get("type") != "chatgpt":
-        return Usage(hooks=status)
-    return replace(parse_usage(await request(3, "account/rateLimits/read", {})), hooks=status)
+    # Discard any snapshot that straddles initial workspace routing.
+    for offset in (0, 5):
+        ready = routing_ready
+        config = await request(5 + offset, "config/read", {"cwd": str(root)} if root else {})
+        if not standard_endpoint(config.get("config")):
+            return Usage(hooks=status)
+        if ready != routing_ready:
+            continue
+        account = await request(2 + offset, "account/read", {"refreshToken": False})
+        identity = account.get("account")
+        if not isinstance(identity, dict) or identity.get("type") != "chatgpt":
+            return Usage(hooks=status)
+        if ready != routing_ready:
+            continue
+        limits = await request(3 + offset, "account/rateLimits/read", {})
+        if ready == routing_ready:
+            return replace(parse_usage(limits), hooks=status)
+    return Usage(hooks=status)
 
 
 async def probe(root: Path | None = None, usage: bool = True) -> Usage:

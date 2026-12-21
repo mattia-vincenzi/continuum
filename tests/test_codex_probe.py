@@ -138,6 +138,11 @@ def test_hook_trust(tmp_path):
             )
         )
     assert "both Continuum hooks" in hook_status(reply, tmp_path)
+    entry["hooks"].append(dict(entry["hooks"][0], eventName="sessionEnd"))
+    assert "SessionEnd trusted and enabled" in hook_status(reply, tmp_path)
+    entry["hooks"][-1]["enabled"] = False
+    assert "SessionEnd disabled or untrusted" in hook_status(reply, tmp_path)
+    entry["hooks"].pop()
     entry["hooks"][0]["trustStatus"] = "modified"
     assert "disabled or untrusted" in hook_status(reply, tmp_path)
     entry["hooks"][0]["trustStatus"] = "trusted"
@@ -221,3 +226,62 @@ def test_hook_only_check_is_independent_of_account_updates(tmp_path):
     )
     assert result.hooks == "not listed"
     assert methods == ["initialize", "initialized", "hooks/list"]
+
+
+ROUTING_READY = {
+    "method": "account/updated",
+    "params": {"authMode": "chatgpt", "reason": "workspaceRoutingReady"},
+}
+ACCOUNT = {"id": 2, "result": {"account": {"type": "chatgpt"}}}
+
+
+@pytest.mark.parametrize("stage", [0, 1, 2, 3])
+def test_initial_routing_requires_fresh_usage_snapshot(stage):
+    packets = [
+        {"id": 1, "result": {}},
+        CONFIG,
+        ACCOUNT,
+        {"id": 3, "result": {"ordinaryUsageAllowed": False, "rateLimits": {}}},
+    ]
+    fresh = [
+        CONFIG,
+        ACCOUNT,
+        {"id": 3, "result": {"ordinaryUsageAllowed": True, "rateLimits": {}}},
+    ]
+    offset = 5 if stage else 0
+    result, methods = exchange(
+        *packets[:stage],
+        ROUTING_READY,
+        packets[stage],
+        *[dict(packet, id=packet["id"] + offset) for packet in fresh],
+    )
+    assert result == Usage(included=True)
+    reads = ["config/read", "account/read", "account/rateLimits/read"]
+    assert methods == ["initialize", "initialized", *reads[:stage], *reads]
+
+
+def test_routing_rechecks_endpoint_and_identity():
+    start = [{"id": 1, "result": {}}, CONFIG, ROUTING_READY, ACCOUNT]
+    result, methods = exchange(*start, {"id": 10, "result": {"config": {}}})
+    assert result == Usage()
+    assert methods[-1] == "config/read"
+    result, methods = exchange(
+        *start, dict(CONFIG, id=10), {"id": 7, "result": {"account": {"type": "apiKey"}}}
+    )
+    assert result == Usage()
+    assert methods[-1] == "account/read"
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        [ROUTING_READY, ROUTING_READY],
+        [ROUTING_READY, {"method": "account/rateLimits/updated"}],
+        [dict(ROUTING_READY, params={"reason": "workspaceRoutingReady"})],
+        [dict(ROUTING_READY, params={"reason": "workspaceRoutingReady", "authMode": "apikey"})],
+        [dict(ROUTING_READY, params={"reason": "unknown", "authMode": "chatgpt"})],
+    ],
+)
+def test_ambiguous_routing_still_invalidates_usage(updates):
+    with pytest.raises(ValueError, match="observation invalidated"):
+        exchange({"id": 1, "result": {}}, CONFIG, *updates, ACCOUNT)

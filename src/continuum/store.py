@@ -479,9 +479,18 @@ class Store:
             text += "\n" + extra
         return text, revision
 
-    def record(self, event: Event) -> None:
+    def record(self, event: Event, *, exit_group: int | None = None) -> None:
         with self.writer(wait=CAPTURE_LOCK_WAIT) as db:
             key = (event.provider, event.native, event.turn, event.kind)
+            if event.kind == "session_end":
+                # Ignore unrelated exits, including an old client closing after a switch.
+                active = db.execute(
+                    """SELECT provider,native FROM native_events WHERE kind='prompt'
+                       AND event_id > (SELECT coalesce(max(watermark),0) FROM handoffs)
+                       ORDER BY event_id DESC LIMIT 1"""
+                ).fetchone()
+                if active != (event.provider, event.native):
+                    return
             if db.execute(
                 "SELECT 1 FROM native_events WHERE provider=? AND native=? AND turn=? AND kind=?",
                 key,
@@ -492,15 +501,19 @@ class Store:
                 if event.kind == "prompt"
                 else (clean(event.text), None)
             )
-            payload = json.dumps(
-                dict(provider=event.provider, model=event.model, text=text),
-                ensure_ascii=False,
+            fields: dict[str, str | int] = dict(
+                provider=event.provider, model=event.model, text=text
             )
+            if event.kind == "session_end" and exit_group is not None:
+                fields["exit_group"] = exit_group
+            payload = json.dumps(fields, ensure_ascii=False)
             seq = db.execute(
                 "INSERT INTO events(timestamp,kind,payload) VALUES(?,?,?)",
                 (now(), event.kind, payload),
             ).lastrowid
             db.execute("INSERT INTO native_events VALUES(?,?,?,?,?,?)", (*key, event.model, seq))
+            if event.kind == "session_end":
+                return
             if revision is not None:
                 db.execute("INSERT INTO handoff_prompts VALUES(?,?)", (seq, revision))
                 db.execute(
@@ -904,6 +917,7 @@ class Store:
         preview: bool = False,
         require_git: bool = False,
         no_history: bool = False,
+        expected_git: str | None = None,
     ) -> str:
         self.require_idle(db)
         save = target is not None and not preview
@@ -935,6 +949,8 @@ class Store:
         git = checkpoint(self.root)
         if require_git and git == "Git status unknown":
             raise ValueError("Cannot verify worktree.")
+        if expected_git is not None and git != expected_git:
+            raise ValueError("Worktree changed after the reply. Inspect changes before switching.")
         body = render(data, provider, git, rows, revision, mark, budget, baseline=baseline)
         if save:
             db.execute(

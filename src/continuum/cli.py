@@ -38,6 +38,7 @@ from continuum.config import Settings, load
 from continuum.context import checkpoint as git_checkpoint
 from continuum.routing import Failure
 from continuum.store import Capture, ProjectStatus, Store, project_root
+from continuum.supervisor import foreground_agent_group
 from continuum.usage import Notice, claude_notice, codex_notice
 
 app = typer.Typer(no_args_is_help=False, help="Local AI coding session manager.")
@@ -250,6 +251,12 @@ def auto_switch(
     on_limit: Annotated[
         bool, typer.Option("--on-limit", help="Wait for a Codex limit online after the turn.")
     ] = False,
+    after_session: Annotated[
+        bool, typer.Option("--after-session", help="Also require a matching SessionEnd hook.")
+    ] = False,
+    after_exit: Annotated[
+        bool, typer.Option("--after-exit", help="Require SessionEnd and foreground group exit.")
+    ] = False,
     hours: Annotated[int, typer.Option(min=1, max=24)] = 8,
     no_history: Annotated[bool, typer.Option("--no-history")] = False,
 ) -> None:
@@ -260,10 +267,32 @@ def auto_switch(
         )
         raise typer.Exit(1)
     try:
-        monitor(store(), settings(), hours=hours, no_history=no_history, on_limit=on_limit)
+        monitor(
+            store(),
+            settings(),
+            hours=hours,
+            no_history=no_history,
+            on_limit=on_limit,
+            after_session=after_session,
+            after_exit=after_exit,
+        )
     except (ValueError, sqlite3.Error, OSError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc
+
+
+def play_usage_sound() -> None:
+    try:
+        subprocess.run(
+            ["/usr/bin/afplay", "-v", "0.5", "/System/Library/Sounds/Glass.aiff"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        typer.echo("Could not play the macOS warning sound. Check audio output.", err=True)
 
 
 @app.command()
@@ -273,22 +302,24 @@ def usage(
     bell: Annotated[
         bool, typer.Option("--bell", help="Ring the terminal bell on a new warning.")
     ] = False,
+    sound: Annotated[
+        bool, typer.Option("--sound", help="Play Glass on a new warning (macOS only).")
+    ] = False,
 ) -> None:
     """Check current Codex limits online. With --watch repeat every five minutes."""
+    if sound and platform.system() != "Darwin":
+        raise typer.BadParameter("--sound requires macOS. Use --bell for terminal alerts.")
     warn_at = warn_at or settings().warn_at
     previous = Notice("", False)
     while True:
         result = asyncio.run(probe())
         typer.echo(time.strftime("%Y-%m-%d %H:%M:%S %Z"))
         notice = report_usage(result, warn_at)
-        if (
-            bell
-            and sys.stdout.isatty()
-            and (
-                (notice.warning and not previous.warning) or (notice.switch and not previous.switch)
-            )
-        ):
-            typer.echo("\a", nl=False)
+        if (notice.warning and not previous.warning) or (notice.switch and not previous.switch):
+            if bell and sys.stdout.isatty():
+                typer.echo("\a", nl=False)
+            if sound:
+                play_usage_sound()
         previous = notice
         if not watch:
             return
@@ -473,7 +504,13 @@ def manage(state: Store, prefs: Settings, screen: tui.Dashboard | None) -> None:
             elif choice == "a":
                 mode = Prompt.ask(
                     "Local preparation only. No agent starts. Trigger",
-                    choices=["cancel", "after-turn", "codex-limit-online"],
+                    choices=[
+                        "cancel",
+                        "after-turn",
+                        "after-session",
+                        "after-exit",
+                        "codex-limit-online",
+                    ],
                     default="cancel",
                 )
                 if mode == "cancel":
@@ -492,6 +529,8 @@ def manage(state: Store, prefs: Settings, screen: tui.Dashboard | None) -> None:
                         hours=8,
                         no_history=history_mode == "no-history",
                         on_limit=mode == "codex-limit-online",
+                        after_session=mode == "after-session",
+                        after_exit=mode == "after-exit",
                     )
                 except KeyboardInterrupt:
                     continue
@@ -720,6 +759,9 @@ def hooks(
     provider: str,
     install: Annotated[bool, typer.Option("--install")] = False,
     status_line: Annotated[bool, typer.Option("--status-line")] = False,
+    session_end: Annotated[
+        bool, typer.Option("--session-end", help="Include SessionEnd for after-session watches.")
+    ] = False,
     failures: Annotated[
         bool, typer.Option("--failures", help="Include Claude StopFailure diagnostics.")
     ] = False,
@@ -730,12 +772,14 @@ def hooks(
     validate_provider(provider)
     if failures and provider != "claude":
         raise typer.BadParameter("Use --failures with claude only.")
-    events = hook_events(provider, failures)
+    events = hook_events(provider, failures, session_end)
     if check:
         if install or status_line or warn_at is not None:
             raise typer.BadParameter("Use --check by itself.")
         try:
-            configured = configured_hooks(project_root(Path.cwd()), provider, failures=failures)
+            configured = configured_hooks(
+                project_root(Path.cwd()), provider, failures=failures, session_end=session_end
+            )
         except (ValueError, OSError) as exc:
             message = str(exc) if isinstance(exc, ValueError) else "Cannot read project hooks."
             typer.echo(message, err=True)
@@ -753,7 +797,13 @@ def hooks(
     warn_at = warn_at or (settings().warn_at if status_line else 80)
     if not install:
         typer.echo(
-            hook_settings(provider, status_line=status_line, threshold=warn_at, failures=failures)
+            hook_settings(
+                provider,
+                status_line=status_line,
+                threshold=warn_at,
+                failures=failures,
+                session_end=session_end,
+            )
         )
         return
     state = store(create=False)
@@ -767,7 +817,12 @@ def hooks(
         raise typer.Exit(1) from None
     try:
         path = install_hooks(
-            state.root, provider, status_line=status_line, threshold=warn_at, failures=failures
+            state.root,
+            provider,
+            status_line=status_line,
+            threshold=warn_at,
+            failures=failures,
+            session_end=session_end,
         )
     except (OSError, ValueError):
         typer.echo(
@@ -790,7 +845,8 @@ def hook(provider: str) -> None:
         if not state.exists or not state.ignored():
             raise ValueError("Initialize private project state first")
         state.initialize()
-        state.record(event)
+        group = foreground_agent_group(provider) if event.kind == "session_end" else None
+        state.record(event, exit_group=group)
     except BlockingIOError:
         typer.echo(
             "Continuum journal is busy. This hook was not recorded. Inspect before switching.",

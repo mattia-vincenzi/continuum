@@ -44,7 +44,12 @@ Obtain explicit consent before any further live prompt.
 - [x] Opt-in bounded JSONL export of current task metadata and optional notes.
 - [x] Omit conversation excerpts for manual preview, preparation and recovery.
 - [x] Guided manual recovery for expiry and unavailable models (A18 offline).
-- [ ] Verify native expiry signals, real interruption and crash behavior.
+- [x] Verify partial work and reviewed local recovery for Claude after user interruption of Codex.
+- [x] Verify partial work and reviewed local recovery for Codex after user interruption of Claude.
+- [x] Verify unchanged files and reviewed recovery after user-reported edit denials in both native CLIs. Neither trial captured an explicit denial event.
+- [x] Observe Codex completing a turn after terminal closure and capture the late reply.
+- [x] Verify Claude exit after terminal closure and reviewed local recovery of the partial edit for Codex.
+- [ ] Verify native expiry signals and crash behavior.
 
 - [x] Preserve failure diagnostics through restart and exclude contradictory replies after reviewed recovery in simulated Codex and Claude turns.
 - [x] Save user checkpoints with Git evidence and reviewed recovery.
@@ -54,9 +59,20 @@ Obtain explicit consent before any further live prompt.
 - [x] Check revision, event watermark, staged changes and dirty file metadata before transfer.
 
 ## M4 — switch and quota
+- [x] Add an opt-in foreground process group check before local preparation. Test surviving group members and rollback.
+- [ ] Verify --after-exit against both native foreground clients on macOS. Detached work remains outside this check.
+- [x] Add an optional local handoff after a matching SessionEnd. Simulate both directions with the installed wheel.
+- [x] Verify Codex SessionEnd delivery and observed process exit separately on macOS with --no-daemon and normal exit.
+- [x] Verify Claude SessionEnd delivery and process exit separately on macOS after normal exit.
+- [x] Verify both native Claude status line windows and the suggestion to switch to Codex at a low test threshold.
+- [x] Verify Codex usage warnings and terminal bell emission with real metadata at a low threshold and no false warning at 80%.
+- [x] Add opt-in macOS Glass sound for new Codex usage warnings independently of the terminal bell.
 - [x] Verify manual Codex → Claude → Codex on a dirty worktree with a confirmed Codex model change.
 - [x] Add opt-in Claude StopFailure capture and Codex terminal diagnostics with simulated failures and no replay.
 - [x] Opt-in, time-bounded local auto-switch after one paired turn in either direction, with optional Codex account limit monitoring. No native dispatch.
+- [x] Verify automatic local preparation for Claude after a real Codex turn with history excluded.
+- [x] Verify automatic local preparation for Codex after a real Claude turn with history excluded.
+- [x] Stop local auto-switch on a changed Git fingerprint after observing a complete turn. Roll back preparation on timeout in either direction.
 - [ ] Verified quota classifier; bounded fallback; both unavailable pauses.
 - [x] Preserve a simulated routing pause when a late reply arrives from either provider.
 - [x] Keep active pause guidance and known reset time visible through unrelated activity.
