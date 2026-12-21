@@ -67,6 +67,11 @@ class ProjectStatus:
     pause: dict[str, str] | None
     failure: str | None = None
     revision: tuple[str, int] | None = None
+    failure_provider: str | None = None
+
+    @property
+    def failure_label(self) -> str:
+        return {"codex": "Codex", "claude": "Claude"}.get(self.failure_provider or "", "Agent")
 
 
 class Store:
@@ -308,7 +313,7 @@ class Store:
                 if transition and transition[0] == "fallback_paused":
                     pause = json.loads(transition[1])
             failure = db.execute("""
-                SELECT json_extract(payload,'$.text') FROM events
+                SELECT json_extract(payload,'$.text'),json_extract(payload,'$.provider') FROM events
                 WHERE kind='failure' AND id > (
                     SELECT coalesce(max(id),0) FROM events WHERE kind='checkpoint_reviewed'
                 ) ORDER BY id DESC LIMIT 1
@@ -321,6 +326,7 @@ class Store:
                 pause,
                 failure[0] if failure else None,
                 (row[0], row[1]) if row else None,
+                failure[1] if failure else None,
             )
 
     def capture(self, providers: tuple[str, ...]) -> list[Capture]:

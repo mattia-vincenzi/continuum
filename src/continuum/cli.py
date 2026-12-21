@@ -32,6 +32,7 @@ from continuum.adapters import (
     login_status,
     parse_hook,
 )
+from continuum.auto_switch import monitor
 from continuum.codex_probe import Usage, probe
 from continuum.config import Settings, load
 from continuum.context import checkpoint as git_checkpoint
@@ -99,7 +100,7 @@ def status_panel(state: Store) -> ProjectStatus:
     ]:
         table.add_row(key, Text(value))
     if status.failure:
-        table.add_row("Claude failure", Text(status.failure))
+        table.add_row(f"{status.failure_label} failure", Text(status.failure))
     if data["task_status"] == "uncertain":
         table.add_row(
             "Recovery",
@@ -133,7 +134,10 @@ def menu_checkpoint(
         if screen:
             with console.capture() as result:
                 render_capture(rows)
-            screen.view("Interruption evidence", git + "\n" + Text.from_ansi(result.get()).plain)
+            reason = f"{panel.failure_label} · {panel.failure}\n" if panel.failure else ""
+            screen.view(
+                "Interruption evidence", reason + git + "\n" + Text.from_ansi(result.get()).plain
+            )
             console.clear()
         else:
             console.print(Text(git))
@@ -238,6 +242,28 @@ def report_usage(result: Usage, threshold: int, *, err: bool = False) -> Notice:
     prefix = "! " if notice.warning else ""
     typer.secho(prefix + notice.text, fg="yellow" if notice.warning else None, err=err)
     return notice
+
+
+@app.command("auto-switch")
+def auto_switch(
+    share: Annotated[bool, typer.Option("--share", help="Allow one local handoff.")] = False,
+    on_limit: Annotated[
+        bool, typer.Option("--on-limit", help="Wait for a Codex limit online after the turn.")
+    ] = False,
+    hours: Annotated[int, typer.Option(min=1, max=24)] = 8,
+    no_history: Annotated[bool, typer.Option("--no-history")] = False,
+) -> None:
+    """Prepare the other provider locally after one matched turn. Never starts an agent."""
+    if not share:
+        typer.echo(
+            "Use --share to authorize a local handoff. Add --no-history to omit excerpts.", err=True
+        )
+        raise typer.Exit(1)
+    try:
+        monitor(store(), settings(), hours=hours, no_history=no_history, on_limit=on_limit)
+    except (ValueError, sqlite3.Error, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
 
 
 @app.command()
@@ -444,6 +470,33 @@ def manage(state: Store, prefs: Settings, screen: tui.Dashboard | None) -> None:
                 menu_checkpoint(state, panel, screen)
             elif choice == "c":
                 render_capture(state.capture(("codex", "claude")))
+            elif choice == "a":
+                mode = Prompt.ask(
+                    "Local preparation only. No agent starts. Trigger",
+                    choices=["cancel", "after-turn", "codex-limit-online"],
+                    default="cancel",
+                )
+                if mode == "cancel":
+                    continue
+                history_mode = Prompt.ask(
+                    "Prepare one local handoff for the other provider?",
+                    choices=["cancel", "no-history", "with-history"],
+                    default="cancel",
+                )
+                if history_mode == "cancel":
+                    continue
+                try:
+                    prepared = monitor(
+                        state,
+                        prefs,
+                        hours=8,
+                        no_history=history_mode == "no-history",
+                        on_limit=mode == "codex-limit-online",
+                    )
+                except KeyboardInterrupt:
+                    continue
+                if screen:
+                    review_saved(state, screen, prepared)
             elif choice == "u":
                 if (
                     screen

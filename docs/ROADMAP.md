@@ -2,6 +2,7 @@
 
 ## M0 — validate provider contracts (in progress)
 - [x] Run starter tests on macOS; record versions and constraints.
+- [x] Check reported Codex provider and URL before usage RPCs and discard interrupted observations.
 - [ ] Compare transport choices and prove subscription/permission handling.
 - [x] Document the observed event, quota and session ID contracts and remaining verification in PROVIDER_DISCOVERY.md.
 - [x] Record native transport choice and capability matrix in [ADR 001](ADR-001.md).
@@ -34,6 +35,7 @@ Obtain explicit consent before any further live prompt.
 - [x] Preserve final-answer evidence when later simulated Codex messages arrive.
 - [x] Simulate supervised Codex initialization, policy checks and a fresh thread through completion.
 
+- [x] Cancel matching command and file approval requests in the Codex fixture. Stop on other requests.
 - [x] Simulate Claude text submission and reconcile native prompt and stop hooks with the result.
 
 ## M3 — shared context
@@ -44,6 +46,7 @@ Obtain explicit consent before any further live prompt.
 - [x] Guided manual recovery for expiry and unavailable models (A18 offline).
 - [ ] Verify native expiry signals, real interruption and crash behavior.
 
+- [x] Preserve failure diagnostics through restart and exclude contradictory replies after reviewed recovery in simulated Codex and Claude turns.
 - [x] Save user checkpoints with Git evidence and reviewed recovery.
 - [x] Guide interruption review in the offline menu and reject stale checkpoint confirmations.
 - [x] Retain bounded, sanitized staged input after reviewed supervised recovery when capture is missing.
@@ -53,6 +56,7 @@ Obtain explicit consent before any further live prompt.
 ## M4 — switch and quota
 - [x] Verify manual Codex → Claude → Codex on a dirty worktree with a confirmed Codex model change.
 - [x] Add opt-in Claude StopFailure capture and Codex terminal diagnostics with simulated failures and no replay.
+- [x] Opt-in, time-bounded local auto-switch after one paired turn in either direction, with optional Codex account limit monitoring. No native dispatch.
 - [ ] Verified quota classifier; bounded fallback; both unavailable pauses.
 - [x] Preserve a simulated routing pause when a late reply arrives from either provider.
 - [x] Keep active pause guidance and known reset time visible through unrelated activity.
@@ -93,4 +97,5 @@ Other providers, Windows, MCP, plugins. Not part of MVP.
 
 - [x] Prepare portable installation checks for private permissions, host identification, terminal exports and Linux clipboard refusal.
 - [x] Build and verify the Linux preview wheel on Ubuntu 26.04.1 LTS ARM64. Validate local hooks, private files, recovery, terminal exports, both CLI binaries and simulated bidirectional handoffs.
+- [x] Repeat the full suite, PTY interruption review and wheel installation on Ubuntu ARM64 with the updated dashboard.
 - [ ] Validate native authenticated delivery and manual coding roundtrip on Linux after user trust. See [manual tests](MANUAL_TESTS.md). No coverage claim for other Linux targets.

@@ -28,6 +28,11 @@ Troubleshooting: missing binaries → follow official install docs; unknown quot
 
 ## Verified versions on the target Mac
 
+The user-level command was updated on 2026-12-19 from this checkout.
+Its installed Python files matched the workspace and the simulated
+roundtrip passed in a disposable Git project. The version remains
+0.1.0.dev0 across development builds.
+
 The user-level install was verified on macOS arm64 with Python 3.14.5,
 uv 0.11.14 and Git 2.54.0. The isolated installation and simulated roundtrip
 also passed with Python 3.12.13. Manual capture was exercised with Codex CLI

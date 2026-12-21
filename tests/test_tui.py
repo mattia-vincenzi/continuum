@@ -15,6 +15,7 @@ import pytest
 from rich.cells import cell_len
 
 from continuum import cli, tui
+from continuum.adapters import Event
 from continuum.store import Store
 
 
@@ -126,8 +127,27 @@ def test_terminal_roundtrip(state):
         expect("Replace .continuum", b"m")
         expect("Export complete", b"yes\n")
         expect("r Refresh", b"q")
+        body = state.verify_revision("codex", 1)
+        assert (state.directory / "HANDOFF.md").read_text() == body
+        logical = state.snapshot()["session_id"]
+        state.record(Event("codex", "sim", "one", "prompt", "fixture", body))
+        (state.root / "partial.txt").write_text("first edit")
+        state.record(Event("codex", "sim", "one", "failure", "fixture", "permission denied"))
+        expect("Codex  permission denied", b"r")
+        expect("Codex · permission denied", b"8")
+        expect("All agents stopped", b"q")
+        expect("Verified progress", b"yes\n")
+        expect("r Refresh", b"First edit verified\n")
+        expect("Local activity changed", b"v")
+        expect("r Refresh", b"q")
+        expect("Target", b"s")
+        expect("Model preference", b"claude\n")
+        expect("Include recent", b"second-model\n")
+        expect("consume credits", b"no\n")
+        expect("First edit verified", b"yes\n")
+        expect("r Refresh", b"q")
         termios.tcsetwinsize(slave, (15, 40))
-        expect("of 14")
+        expect("of 15")
         expect("Activity history", b"5")
         expect("r Refresh", b"q")
         os.write(master, b"q")
@@ -137,7 +157,14 @@ def test_terminal_roundtrip(state):
         for flags in (before, after):
             flags[3] &= ~getattr(termios, "PENDIN", 0)
         assert after == before
-        assert (state.directory / "HANDOFF.md").read_text() == state.verify_revision("codex", 1)
+        reopened = Store(state.root)
+        updated = reopened.verify_revision("claude", 2)
+        assert "partial.txt" in updated and "Objective: Fix dates" in updated
+        assert "Recent evidence" not in updated
+        assert (state.directory / "HANDOFF.md").read_text() == body
+        data = reopened.snapshot()
+        assert data["session_id"] == logical and data["preferred_provider"] == "claude"
+        assert data["model_claude"] == "second-model" and data["model_codex"] == "fixture"
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -151,14 +178,14 @@ def test_dashboard_hierarchy_and_keyboard_focus(state):
     page = tui.dashboard(state.root, status, 0, 80, 24, True).plain
     assert "Start a task" in page and "NOT STARTED" in page
     assert "Checkpoint" not in page.split("Actions")[0]
-    assert "of 14" not in page and page.count("Quit") == 1
+    assert "of 15" not in page and page.count("Quit") == 1
     state.set_task("Fix dates")
     status = state.status()
     status.data["task_status"] = "uncertain"
     status.data["model_codex"] = "long" * 25
     page = tui.dashboard(state.root, status, 13, 40, 15, False).plain
     assert "UNCERTAIN" in page and "! 8" in page and "Exclude .continuum/" in page
-    assert "Preferred" in page and "14 of 14" in page and "› u" in page
+    assert "Preferred" in page and "15 of 15" in page and "› u" in page
     assert "Resume or switch" in tui.dashboard(state.root, status, 0, 80, 24, True).plain
 
 

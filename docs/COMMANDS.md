@@ -82,6 +82,7 @@ the remaining actions. Press **i** for details omitted from the summary.
 | Key | Action |
 | --- | --- |
 | s | Start, resume or switch. Choose a provider and model preference. Recent excerpts default to off. Confirm only after stopping the agents. |
+| a | Watch one prepared turn for up to eight hours. Choose an offline handoff or an online Codex limit check. Ctrl+C cancels the watch. |
 | v | Reopen the latest saved handoff if still current. |
 | 4 / 9 | Preview without saving / prepare with recent history after confirmation. |
 | 8 / 7 | Record a checkpoint or review an interruption / edit the next step. |
@@ -101,6 +102,82 @@ the revision, journal and Git state after confirmation. If the check fails,
 inspect changes and prepare again. Review sensitive content before copying.
 Only paste into a fresh native session in the same project after checking
 credits. No agent starts from the dashboard.
+
+## One-time local auto-switch
+
+**Overnight preparation is optional and runs once.** Continuum can save
+a prompt for the morning. You still start the second agent, select its
+model and submit the prompt yourself. The watch cannot answer approval
+requests or continue a turn interrupted by a limit.
+
+### Before you leave
+
+Run `continuum auto-switch --help` to check your installation. If the
+command is missing, [update the installed tool](INSTALLATION.md) from
+the latest checkout. In your trusted project, exclude `.continuum/`
+from Git and check the hooks with `continuum hooks codex --check` and
+`continuum hooks claude --check`. Confirm native trust separately.
+
+1. With both agents stopped, press **s** in `continuum` to prepare a
+   fresh revision. Review it and save or copy it with **m** or **b**.
+   Press **q** to return to the dashboard.
+2. Press **a** and choose a trigger from the table. Select **no-history**
+   to omit conversation excerpts or **with-history** to include recent
+   excerpts. The dashboard watch runs for up to eight hours.
+3. In a second terminal in the same project, open the source agent,
+   check the model and billing, then submit that exact revision once.
+   Keep the watch terminal open and the computer awake. Avoid further
+   prompts or task updates while the watch runs.
+
+| Trigger | Direction | When Continuum prepares the handoff |
+| --- | --- | --- |
+| `after-turn` | Codex ↔ Claude | After a matching prompt and reply, with no online quota check |
+| `codex-limit-online` | Codex → Claude | After the reply, if Codex also reports a qualifying account limit |
+
+For the CLI equivalent, use `continuum resume --share` for an existing
+task, review the printed prompt and run **one** of these commands before
+submitting it in the source agent.
+
+```bash
+# Prepare after one reply, omitting conversation excerpts
+continuum auto-switch --share --no-history
+
+# Wait for a Codex limit for up to eight hours, including recent excerpts
+continuum auto-switch --share --on-limit --hours 8
+```
+
+### When you return
+
+Stop the native agent and its children, inspect the files and run
+`continuum status` and `continuum capture` in the same worktree.
+
+- **New revision for the other provider** — Review the prompt in the
+  open reader or press **v** in the dashboard. Check the destination's
+  quota and model before pasting into a fresh session. The watch saves
+  the new preference and revision together in SQLite. It leaves the
+  clipboard and `HANDOFF.md` unchanged.
+- **Missing reply or uncertain task** — Press **8** to review the
+  interruption. Record only verified progress before preparing a new
+  handoff. Check for partial edits before repeating any command.
+- **Expired watch or stale revision** — If the task is safe to resume,
+  press **s** to choose the target and prepare a fresh revision.
+
+### Trigger and timeout rules
+
+The watch accepts exactly one matching prompt and subsequent reply for
+the latest prepared revision. It can also start after both arrive. Extra
+activity, conflicting IDs, failures or a replacement revision block it.
+A missing reply waits until timeout. Inspect `continuum capture` and
+review interruptions with **8**. Ctrl+C cancels. Set a duration from 1
+to 24 hours, default 8. The computer must be awake to process events.
+
+With `--on-limit`, polling begins **after** the reply and repeats every
+five minutes while included usage is allowed. Local preparation requires
+both an explicit denial of included use and a recognized Codex limit
+reason. These account-wide signals can reflect another project or a
+temporary rate limit. They cannot establish exhaustion for this specific
+turn. Unknown or conflicting readings stop the watch. Claude failure
+hooks and percentage warnings cannot trigger a quota switch.
 
 ## Preview a return to a specific agent
 
@@ -259,11 +336,29 @@ Verify again before sharing and regenerate after changes. A previously
 generated copy can be replaced. Move edited copies aside first. Anyone
 with project access as your user, including native agents, may read it.
 
+## Reviewing a failed turn
+
+The dashboard and `continuum status` show the provider and latest
+unreviewed failure when available. Stop all agents, inspect the files
+and use **8** to review the captured evidence. Save only verified
+progress. Press **s** to prepare a new revision. A late reply to a turn
+marked failed stays in local history and is excluded from the handoff.
+A failure never authorizes a retry or a provider switch. Codex managed
+turns and Claude result checks are still limited to simulation. Manual
+Claude failure capture requires the optional StopFailure hook.
+
 ## Optional Codex diagnostics
 
 - `continuum doctor --codex-usage` explicitly requests current account data
   from Codex App Server. Percentages are used amounts. Missing fields are
-  unknown. No raw RPC messages or account details are stored. No model turn.
+  unknown. After the local login check, Continuum checks the provider
+  and ChatGPT URL reported by the isolated App Server before requesting
+  account metadata. An unrecognized configuration or an account update,
+  rate limit update or error notification during the check leaves usage
+  unknown and pauses `usage --watch`. Check the account in Codex before
+  restarting the monitor. This check does not verify project settings
+  or subscription-only billing. No raw RPC messages or account details
+  are stored. No model turn.
 - `continuum doctor --codex-hooks` checks whether App Server lists the
   synchronous Continuum UserPromptSubmit and Stop commands generated
   by the current installation in the worktree root's `.codex/hooks.json`.

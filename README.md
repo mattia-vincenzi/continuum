@@ -19,7 +19,8 @@ in the same Git worktree. Both agents see the files you already changed.
 
 > **Experimental · Manual handoff**\
 > You review the context, open the next agent and choose its model.
-> Automatic switching has only been tested with simulated providers.
+> Press **a** to [prepare the next handoff automatically](docs/COMMANDS.md#one-time-local-auto-switch).
+> Unattended agent launch remains disabled.
 
 ## Install
 
@@ -87,6 +88,17 @@ On macOS, `continuum export claude 1 --clipboard` verifies and copies the
 reviewed revision for pasting. Use the revision number from your own
 handoff. This replaces the clipboard, where other apps may read the text.
 Use `continuum export claude 1 --stdout` to print the exact verified prompt.
+
+## Prepare an overnight handoff
+
+With [hooks enabled](docs/COMMANDS.md), prepare a revision using **s**.
+Press **q** to leave the reader, then **a** and choose **after-turn**.
+Keep Continuum open and the computer awake while you submit the reviewed
+prompt in the native CLI. After one captured reply, Continuum prepares the
+other provider's prompt. You start that agent yourself.
+
+See the [overnight guide](docs/COMMANDS.md#one-time-local-auto-switch)
+for the optional Codex limit check and morning recovery.
 
 ## Keep track
 

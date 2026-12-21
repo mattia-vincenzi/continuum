@@ -38,6 +38,7 @@ ACTIONS = {
     "6": "Doctor",
     "i": "Full project status",
     "u": "Codex usage (online)",
+    "a": "Auto-switch (local)",
 }
 
 
@@ -141,7 +142,7 @@ def dashboard(
     if review:
         rows.append(Text("! 8  Stop agents, inspect changes and review", WARNING))
     if status.failure:
-        rows.append(Text("! Claude  " + single_line(status.failure), WARNING))
+        rows.append(Text(f"! {status.failure_label}  " + single_line(status.failure), WARNING))
     if status.pause:
         rows.append(
             Text("! Simulated pause  " + single_line(str(status.pause.get("reason"))), WARNING)

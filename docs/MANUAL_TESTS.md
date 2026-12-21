@@ -38,6 +38,18 @@ printf '%s\n' '.continuum/' >> .git/info/exclude
    `NO_COLOR=1 "$CT"` and check that the preferred provider is Claude.
 5. Exit and close this test terminal. Use a fresh project for native trials.
 
+## Optional local auto-switch check
+
+Before an already authorized native trial, prepare a revision using **s**.
+Press **a**, choose **after-turn** and **no-history**, then cancel with
+Ctrl+C. Check that **v** still opens the same revision. Arm it again and
+submit that revision once in the chosen native CLI. Verify the reader
+opens for the other provider, with the same objective and no recent excerpts.
+Stop the first agent and inspect changes before any transfer. No second CLI
+should launch. Use a separate project if following a numbered revision
+sequence below. Test the online mode only at a naturally observed Codex
+limit after a paired turn. A missing reply requires review.
+
 ## 1. Prepare a clean project
 
 Use a normal account. No team owner privileges are required for local

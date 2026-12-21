@@ -104,7 +104,9 @@ def consume_turn(
             if not isinstance(result, dict) or result.get("id") != turn:
                 continue
             if result.get("status") != "completed" or result.get("error") is not None:
-                raise CodexTurnError(terminal_problem(result.get("status"), result.get("error")))
+                problem = terminal_problem(result.get("status"), result.get("error"))
+                state.record(Event("codex", thread, turn, "failure", model, problem.value))
+                raise CodexTurnError(problem)
             answer = final_answer if final_answer is not None else unphased_answer
             if not answer.strip():
                 raise ValueError("Missing final answer.")

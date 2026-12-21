@@ -231,3 +231,38 @@ requires a main-session prompt ID, maps known categories to fixed strings
 and discards raw details and rendered error messages. Rate limits remain
 advisory. Delivery on an actual failure is unverified. Neither account
 has been deliberately exhausted.
+
+## 2026-12-19 · Codex configuration check
+
+Codex CLI 0.178.0 on macOS arm64 returned a null `model_provider` and a
+standard ChatGPT URL with a trailing slash in an isolated directory.
+Checked `config/read` with and without explicit cwd. The updated predicate
+accepted the default probe configuration. No account request or turn ran.
+The probe and simulated transport require both fields and allow a single
+optional trailing slash. This checks reported settings only. Effective
+routing, approval handling and spending guarantees remain open under ADR 001.
+
+## 2026-12-19 · Codex updates during usage checks
+
+Simulated `account/updated`, `account/rateLimits/updated` and `error`
+notifications before each of the four RPC replies, from initialization
+through the rate limit response. Each invalidates the observation. The
+probe stops sending requests and returns unknown without retaining the
+notification payload. A hooks-only check remains independent of account
+updates. This covers notifications received during the exchange only.
+
+## 2026-12-19 · Supervised approval fixtures
+
+Checked the locally generated Codex CLI 0.178.0 ServerRequest,
+CommandExecutionRequestApproval and FileChangeRequestApproval schemas.
+Both response types support a cancel decision that interrupts the turn.
+The internal simulator sends that decision only for a matching request
+and active thread and turn. Other requests during the turn trigger a
+turn interrupt without an approval reply. A startup request blocks
+dispatch. Loss of confirmation still requires review.
+
+The simulated Claude result verifier records a fixed failure against a
+single captured prompt in the fresh session on denial or verification
+failure. Multiple prompt IDs prevent association. No raw permission
+details are copied to the journal. Both adapters retain the process
+fence for reviewed recovery. No live approval or cancellation was tested.

@@ -88,7 +88,10 @@ def test_no_false_success(state, lines):
     with pytest.raises(ValueError):
         consume(state, lines)
     assert state.snapshot()["task_status"] == "uncertain"
-    assert state.history()[0][2] == "prompt"
+    assert [row[2] for row in state.history()] in (
+        ["prompt", "task_saved"],
+        ["failure", "prompt", "task_saved"],
+    )
 
 
 @pytest.mark.parametrize(
@@ -116,5 +119,7 @@ def test_terminal_problem(state, code, status, expected):
     with pytest.raises(CodexTurnError) as caught:
         consume(state, [message(), failed])
     assert caught.value.problem.name == expected
+    assert state.status().failure == caught.value.problem.value
+    assert state.status().failure_provider == "codex"
     assert "private" not in str(caught.value) + str(state.history())
     assert state.snapshot()["task_status"] == "uncertain"

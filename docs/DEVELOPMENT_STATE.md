@@ -1,9 +1,99 @@
-# Development state · 2026-12-19
+# Development state · 2026-12-21
 
 0.1.0.dev0 · macOS arm64 · Manual handoffs verified in both directions.
 Read COMMANDS.md for the opt-in workflow and ADR-001.md for launch gates.
 
-## Latest handoff · 2026-12-19 · Terminal layout and focus
+## Latest handoff · 2026-12-21 · Overnight guide
+
+- Updated README.md and docs/COMMANDS.md with dashboard and CLI setup,
+  trigger selection, morning review and recovery. Documentation only.
+- Checked the local CLI help, README section link and git diff --check.
+  No native calls. Automatic launch remains disabled. Next verify native
+  capture during a watch after explicit authorization.
+
+## Earlier handoff · 2026-12-21 · One-time local auto-switch
+
+- Added src/continuum/auto_switch.py, CLI auto-switch and dashboard key a
+  in cli.py and tui.py. Updated tests/test_auto_switch.py, tests/test_tui.py,
+  README, COMMANDS, ROADMAP and MANUAL_TESTS. No migration.
+- Foreground opt-in only. One paired prepared turn can change the preferred
+  provider and prepare a local revision in one transaction. Recheck the
+  session, revision and exact event sequence under lock. Optional Codex
+  metadata polling after the reply requires disallowed included usage
+  and a recognized limit reason. This does not verify turn exhaustion.
+  A failure or missing reply never authorizes switching. No native launch.
+- macOS arm64, Python 3.14.5. .venv/bin/pytest -q --tb=short passed 364
+  tests. Ruff check ., Ruff format --check src tests scripts, mypy src
+  scripts/check_install.py and git diff --check passed. Also ran two
+  disposable Git projects with .venv/bin/continuum auto-switch --share,
+  simulated hook subprocesses and verified stdout exports in both directions.
+  No model calls, live limit or Linux retest. The installed user tool and
+  previous wheels predate this change. Use the checkout executable.
+- Next verify the paired watch with authorized native hooks and a natural
+  limit. Managed unattended continuation still requires ADR 001 spending,
+  approval, stop and identity guarantees and verified target availability.
+  Keep native dispatch disabled. No commit in this round.
+
+## Earlier handoff · 2026-12-19 · Approval recovery and Linux verification
+
+- Updated codex_events, codex_transport, claude_transport, store, cli and
+  tui with corresponding event, transport and terminal tests. See COMMANDS,
+  PROVIDER_DISCOVERY, INSTALLATION, MVP and ROADMAP. No schema change.
+- Simulated Codex command and file cancellations after a partial edit,
+  missing confirmation, wrong turn and permission requests. Simulated
+  Claude denials and unverified outcomes. Failed turns cannot supply a
+  successful baseline or reply after review. The PTY test covers a
+  checkpoint, stale export rejection and switch with separate models.
+- pytest -q --tb=short passed 341 tests on macOS arm64 Python 3.14.5 and
+  341 on Ubuntu 26.04.1 ARM64 Python 3.12.13. Ruff check . and mypy src
+  scripts/check_install.py passed on both. Ruff format --check src tests
+  scripts and git diff --check passed locally.
+- uv build --wheel --no-config --no-cache --out-dir dist/verification-1219
+  and scripts/check_install.py --python 3.12 --wheel on both hosts passed.
+  Wheel SHA-256 610374982d83f5f979a69f80c814a106e02dd1a065b4d15b880f6954eaf8a2a8.
+  The older wheel directly under dist predates these changes. The temporary
+  Multipass VM continuum-test-1219 was removed after testing.
+- Updated the Mac user command via uv tool install --no-cache --no-config
+  --python '>=3.12' --force . from the checkout. Compared installed sources,
+  ran continuum doctor and exercised check_handoffs on the PATH executable
+  in an isolated Git project with simulated hooks. Provider settings unchanged.
+- Next follow MANUAL_TESTS section 3 for native denial and cancellation
+  in separate disposable projects after explicit live prompt consent.
+  Native Linux trust and authenticated delivery remain open. No model
+  calls, verified spending guarantees or natural quota events in this run.
+  Keep managed dispatch and automatic switching disabled under ADR 001.
+
+## Earlier handoff · 2026-12-19 · Account updates during Codex checks
+
+- src/continuum/codex_probe.py and codex_transport.py share the list of
+  notifications that invalidate an observation. Usage returns unknown
+  and watch pauses. Hook checks remain independent. Updated COMMANDS.md,
+  PROVIDER_DISCOVERY.md and tests/test_codex_probe.py.
+- Simulated 12 failures before the fix. On macOS arm64, Python 3.14.5,
+  pytest -q tests/test_codex_probe.py tests/test_usage.py passed 56 tests.
+  pytest -q --tb=short passed 331 tests. Ruff check ., Ruff format --check
+  src tests scripts, mypy src scripts/check_install.py and git diff --check
+  passed. No live account change, model turn, global update or Linux retest.
+- Next verify the simulated Codex adapter stops safely on approval requests
+  during startup and active turns, including recovery after partial edits.
+  ADR 001 spending and permission checks still block managed launch.
+
+## Earlier handoff · 2026-12-19 · Codex usage preflight
+
+- M0 remains open. src/continuum/codex_probe.py and codex_transport.py
+  share a provider and URL check. Unrecognized configuration stops the
+  usage probe before account/read. Updated tests/test_codex_probe.py,
+  COMMANDS.md and PROVIDER_DISCOVERY.md.
+- Verified config/read only with Codex 0.178.0 in a temporary directory
+  outside the sandbox after the sandboxed server stopped. No model turn,
+  account RPC, global install update or Linux retest.
+- macOS arm64, Python 3.14.5. pytest -q --tb=short passed 318 tests.
+  ruff check ., ruff format --check src tests scripts, mypy src
+  scripts/check_install.py and git diff --check passed.
+- Next test how the usage probe handles account changes during an RPC
+  exchange. Keep launch disabled pending ADR 001 checks.
+
+## Earlier handoff · 2026-12-19 · Terminal layout and focus
 
 - Updated src/continuum/tui.py, cli.py, tests/test_tui.py, DESIGN_SYSTEM
   and COMMANDS. The task and state lead the dashboard. Provider accents,

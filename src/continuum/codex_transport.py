@@ -9,13 +9,22 @@ from collections.abc import Iterator
 from contextlib import suppress
 from typing import Any
 
+from continuum.adapters import Event
 from continuum.codex_events import CodexTurnError, consume_turn, identifier
-from continuum.codex_probe import parse_usage
+from continuum.codex_probe import INVALIDATING_NOTIFICATIONS, parse_usage, standard_endpoint
 from continuum.context import checkpoint
 from continuum.store import Store
 from continuum.supervisor import JoinedTurn, StartupRejected, supervised_run
 
 _MAX = 1024 * 1024
+
+
+class ReviewRequired(ValueError):
+    """Stop the fixture turn without granting any permissions."""
+
+    def __init__(self, packet: dict[str, Any]):
+        self.packet = packet
+        super().__init__("Codex request requires native review. Inspect work.")
 
 
 class TurnStream:
@@ -37,6 +46,9 @@ class TurnStream:
 
     def send(self, seq: int | None, method: str, params: dict[str, Any]) -> None:
         request = {"method": method} if seq is None else dict(id=seq, method=method, params=params)
+        self._write(request)
+
+    def _write(self, request: dict[str, Any]) -> None:
         packet = memoryview(json.dumps(request, ensure_ascii=False).encode() + b"\n")
         if len(packet) > _MAX:
             raise ValueError("Oversized Codex request.")
@@ -75,11 +87,7 @@ class TurnStream:
         while True:
             packet = self.read()
             if "id" not in packet:
-                if packet.get("method") in (
-                    "account/updated",
-                    "account/rateLimits/updated",
-                    "error",
-                ):
+                if packet.get("method") in INVALIDATING_NOTIFICATIONS:
                     raise ValueError("Codex account or runtime changed. Review before retrying.")
                 if packet.get("method") in ("item/completed", "turn/completed"):
                     raise ValueError("Out-of-order completion. Inspect work.")
@@ -100,12 +108,7 @@ class TurnStream:
         self.request(1, "initialize", {"clientInfo": {"name": "continuum", "version": "0.1.0"}})
         self.send(None, "initialized", {})
         config = self.request(2, "config/read", {"cwd": cwd}).get("config")
-        if (
-            not isinstance(config, dict)
-            or config.get("model_provider") not in (None, "openai")
-            or config.get("chatgpt_base_url")
-            not in ("https://chatgpt.com/backend-api", "https://chatgpt.com")
-        ):
+        if not standard_endpoint(config):
             raise StartupRejected("Unverified Codex endpoint.")
         account = self.request(3, "account/read", {"refreshToken": False}).get("account")
         if not isinstance(account, dict) or account.get("type") != "chatgpt":
@@ -180,14 +183,32 @@ class TurnStream:
         while True:
             packet = self.read()
             if "id" in packet:
-                raise ValueError("Unexpected response or approval required. Review natively.")
-            if packet.get("method") in ("account/updated", "account/rateLimits/updated", "error"):
+                raise ReviewRequired(packet)
+            if packet.get("method") in INVALIDATING_NOTIFICATIONS:
                 raise ValueError("Codex account or runtime changed. Review before retrying.")
             yield json.dumps(packet, ensure_ascii=False).encode()
 
-    def interrupt(self, thread: str, turn: str) -> None:
+    def interrupt(self, thread: str, turn: str, request: dict[str, Any] | None = None) -> None:
         self.deadline = time.monotonic() + 1
-        self.send(11, "turn/interrupt", {"threadId": thread, "turnId": turn})
+        # A matching cancel decision also interrupts the turn. Never grant a request.
+        packet = request or {}
+        seq, params = packet.get("id"), packet.get("params")
+        if (
+            packet.get("method")
+            in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval")
+            and (type(seq) is int or (isinstance(seq, str) and 0 < len(seq) <= 160))
+            and "result" not in packet
+            and "error" not in packet
+            and isinstance(params, dict)
+            and params.get("threadId") == thread
+            and params.get("turnId") == turn
+            and isinstance(params.get("itemId"), str)
+            and params["itemId"]
+            and type(params.get("startedAtMs")) is int
+        ):
+            self._write({"id": seq, "result": {"decision": "cancel"}})
+        else:
+            self.send(11, "turn/interrupt", {"threadId": thread, "turnId": turn})
         while True:
             packet = self.read()
             params = packet.get("params")
@@ -240,9 +261,12 @@ def exchange_turn(
         except CodexTurnError:
             # Matching terminal notification already received. Do not send a second interrupt.
             raise
-        except (Exception, KeyboardInterrupt):
+        except (Exception, KeyboardInterrupt) as exc:
+            request = exc.packet if isinstance(exc, ReviewRequired) else None
             with suppress(OSError, ValueError):
-                rpc.interrupt(thread, turn)
+                rpc.interrupt(thread, turn, request)
+            reason = "native review required" if request else "completion unverified"
+            state.record(Event("codex", thread, turn, "failure", model, reason))
             raise
         assert process.stdin is not None
         process.stdin.close()

@@ -19,10 +19,44 @@ def exchange(*packets, root=None, usage=True):
     return result, [json.loads(call.args[0])["method"] for call in writer.write.call_args_list]
 
 
+ENDPOINT = "https://chatgpt.com/backend-api"
+CONFIG = {
+    "id": 5,
+    "result": {"config": {"model_provider": None, "chatgpt_base_url": ENDPOINT + "/"}},
+}
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        None,
+        {},
+        {"chatgpt_base_url": ENDPOINT},
+        {"model_provider": "openai"},
+        {"model_provider": "other", "chatgpt_base_url": ENDPOINT},
+        *[
+            {"model_provider": None, "chatgpt_base_url": url}
+            for url in (
+                None,
+                ENDPOINT + "//",
+                ENDPOINT + "?private",
+                "https://chatgpt.com.example.org",
+                "http://chatgpt.com",
+            )
+        ],
+    ],
+)
+def test_unverified_endpoint_stops_before_account(config):
+    result, methods = exchange({"id": 1, "result": {}}, {"id": 5, "result": {"config": config}})
+    assert methods == ["initialize", "initialized", "config/read"]
+    assert result == Usage()
+
+
 def test_account_observation():
     result, methods = exchange(
         {"id": 1, "result": {}},
         {"method": "notice"},
+        CONFIG,
         {"id": 2, "result": {"account": {"type": "chatgpt", "email": "private"}}},
         {
             "id": 3,
@@ -37,12 +71,18 @@ def test_account_observation():
         },
     )
     assert result == Usage(True, False, 0, 100)
-    assert methods == ["initialize", "initialized", "account/read", "account/rateLimits/read"]
+    assert methods == [
+        "initialize",
+        "initialized",
+        "config/read",
+        "account/read",
+        "account/rateLimits/read",
+    ]
 
 
 def test_api_login_stops_before_usage():
     result, methods = exchange(
-        {"id": 1, "result": {}}, {"id": 2, "result": {"account": {"type": "apiKey"}}}
+        {"id": 1, "result": {}}, CONFIG, {"id": 2, "result": {"account": {"type": "apiKey"}}}
     )
     assert result == Usage()
     assert methods[-1] == "account/read"
@@ -132,3 +172,52 @@ def test_hooks_only_starts_without_login_check(tmp_path, monkeypatch):
     assert asyncio.run(probe()) == Usage()
     login.assert_called_once_with("codex")
     start.assert_awaited_once()
+
+
+@pytest.mark.parametrize("event", ["account/updated", "account/rateLimits/updated", "error"])
+@pytest.mark.parametrize(
+    "stage", ["initialize", "config/read", "account/read", "account/rateLimits/read"]
+)
+def test_probe_discards_changed_observation(monkeypatch, stage, event):
+    responses = {
+        "initialize": {"id": 1, "result": {}},
+        "config/read": CONFIG,
+        "account/read": {"id": 2, "result": {"account": {"type": "chatgpt"}}},
+        "account/rateLimits/read": {
+            "id": 3,
+            "result": {
+                "ordinaryUsageAllowed": True,
+                "rateLimits": {"primary": {"usedPercent": 95}},
+            },
+        },
+    }
+    packets = list(responses.values())
+    packets.insert(
+        list(responses).index(stage), {"method": event, "params": {"message": "private"}}
+    )
+    reader = SimpleNamespace(
+        readline=AsyncMock(side_effect=[json.dumps(p).encode() for p in packets])
+    )
+    writer = SimpleNamespace(write=Mock(), drain=AsyncMock(), close=Mock())
+    process = SimpleNamespace(stdout=reader, stdin=writer, wait=AsyncMock(return_value=0))
+    monkeypatch.setattr("continuum.codex_probe.login_status", lambda provider: "ChatGPT")
+    monkeypatch.setattr(
+        "continuum.codex_probe.asyncio.create_subprocess_exec", AsyncMock(return_value=process)
+    )
+
+    assert asyncio.run(probe()) == Usage()
+    assert json.loads(writer.write.call_args.args[0])["method"] == stage
+    writer.close.assert_called_once()
+    process.wait.assert_awaited_once()
+
+
+def test_hook_only_check_is_independent_of_account_updates(tmp_path):
+    result, methods = exchange(
+        {"id": 1, "result": {}},
+        {"method": "account/updated", "params": {}},
+        {"id": 4, "result": {"data": [{"cwd": str(tmp_path), "hooks": []}]}},
+        root=tmp_path,
+        usage=False,
+    )
+    assert result.hooks == "not listed"
+    assert methods == ["initialize", "initialized", "hooks/list"]

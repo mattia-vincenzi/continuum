@@ -332,3 +332,17 @@ def test_pause_before_sharing(state, quota, gates, reason):
     assert state.status().pause == payload
     with state.connect() as db:
         assert db.execute("SELECT count(*) FROM handoffs").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("mode", ["denied", "answer", "error", "exit", "session"])
+def test_failed_result_does_not_confirm_handoff(state, mode):
+    with pytest.raises(ValueError):
+        run(state, mode, state.handoff("claude"))
+    state = Store(state.root)
+    assert state.status().failure_provider == "claude"
+    assert state.status().failure == (
+        "permission denied" if mode == "denied" else "completion unverified"
+    )
+    assert state.capture(("claude",))[0].latest_capture == "failure_recorded"
+    state.save_checkpoint("Denied edit reviewed", reviewed=True)
+    assert "prior answer" not in state.handoff("codex")

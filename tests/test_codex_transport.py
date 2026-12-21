@@ -72,6 +72,19 @@ if mode in ("success","secret","default","handoff","fallback"):
         turn=dict(id="turn",status="completed",items=[])))
     assert sys.stdin.read()==""
     sys.exit(0)
+if mode in ("commandExecution","fileChange","mismatch","no-confirmation","permissions"):
+    pathlib.Path("partial.txt").write_text("first edit")
+    method="commandExecution" if mode in ("mismatch","no-confirmation") else mode
+    send(id="request-1",method=f"item/{method}/requestApproval",
+        params=dict(threadId=native,turnId="other" if mode=="mismatch" else "turn",
+            itemId="item",startedAtMs=1,reason="private-approval"))
+    if mode not in ("mismatch","permissions"):
+        assert json.loads(input())==dict(id="request-1",result=dict(decision="cancel"))
+        pathlib.Path("cancelled").touch()
+        if mode=="no-confirmation": sys.exit(0)
+        send(method="turn/completed",params=dict(threadId=native,
+            turn=dict(id="turn",status="interrupted",items=[])))
+        sys.exit(0)
 if mode=="approval":
     send(id=33,method="item/commandExecution/requestApproval",params=dict(threadId=native))
 if mode in ("account/updated","account/rateLimits/updated","error-event"):
@@ -204,3 +217,26 @@ def test_return_from_claude(state):
     back = state.handoff("claude")
     assert "Check this next." in back and "saved" in back
     assert back.count("# Continuum") == 1
+
+
+@pytest.mark.parametrize(
+    "mode", ["commandExecution", "fileChange", "no-confirmation", "mismatch", "permissions"]
+)
+def test_approval_after_partial_edit(state, mode):
+    logical = state.snapshot()["session_id"]
+    with pytest.raises(ValueError) as error:
+        simulate(state, mode)
+    assert "private-approval" not in str(error.value) + str(state.history())
+    assert (state.root / "cancelled").exists()
+    state = Store(state.root)
+    assert state.status().failure_provider == "codex"
+    assert state.snapshot()["task_status"] == "uncertain"
+    with pytest.raises(ValueError, match="Interrupted"):
+        state.handoff("claude")
+    state.record(Event("codex", "thread", "turn", "assistant", "chosen", "false success"))
+    state.save_checkpoint("First edit verified", reviewed=True)
+    body = state.handoff("claude")
+    assert "partial.txt" in body and "First edit verified" in body
+    assert "false success" not in body and "private-approval" not in body
+    assert state.snapshot()["session_id"] == logical
+    assert state.status().failure is None

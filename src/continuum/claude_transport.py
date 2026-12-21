@@ -8,6 +8,7 @@ import subprocess
 import time
 import uuid
 
+from continuum.adapters import Event
 from continuum.context import clean
 from continuum.store import Store
 from continuum.supervisor import JoinedTurn, supervised_run
@@ -51,6 +52,22 @@ def _exchange(process: subprocess.Popen[bytes], payload: bytes, timeout: float) 
     return bytes(response)
 
 
+class PermissionDenied(ValueError):
+    """Claude reported a denial for the expected session."""
+
+
+def _record_failure(state: Store, native: str, reason: str) -> None:
+    # Only associate the failure with an unambiguous hook in this fresh session.
+    with state.connect() as db:
+        prompts = db.execute(
+            """SELECT turn FROM native_events
+               WHERE provider='claude' AND native=? AND kind='prompt' LIMIT 2""",
+            (native,),
+        ).fetchall()
+    if len(prompts) == 1:
+        state.record(Event("claude", native, prompts[0][0], "failure", "unknown", reason))
+
+
 def _verify(state: Store, raw: bytes, native: str) -> None:
     try:
         result = json.loads(raw)
@@ -59,12 +76,7 @@ def _verify(state: Store, raw: bytes, native: str) -> None:
     if (
         not isinstance(result, dict)
         or result.get("type") != "result"
-        or result.get("subtype") != "success"
-        or result.get("is_error") is not False
         or result.get("session_id") != native
-        or result.get("permission_denials") != []
-        or not isinstance(result.get("result"), str)
-        or not result["result"].strip()
     ):
         raise ValueError("Unconfirmed Claude result. Review native status.")
     # Hook IDs are authoritative. Never manufacture a prompt ID from the result.
@@ -77,6 +89,17 @@ def _verify(state: Store, raw: bytes, native: str) -> None:
         """,
             (native,),
         ).fetchall()
+    denials = result.get("permission_denials")
+    if isinstance(denials, list) and denials:
+        raise PermissionDenied("Claude permission denied. Inspect work before recovery.")
+    if (
+        result.get("subtype") != "success"
+        or result.get("is_error") is not False
+        or result.get("permission_denials") != []
+        or not isinstance(result.get("result"), str)
+        or not result["result"].strip()
+    ):
+        raise ValueError("Unconfirmed Claude result. Review native status.")
     if (
         len(events) != 2
         or events[0][0] != "prompt"
@@ -124,6 +147,15 @@ def simulate_turn(
                 or state.snapshot()["model_claude"] != model
             ):
                 raise ValueError("Stale Claude session or model preference.")
-        _verify(state, _exchange(run.process, payload, timeout), native)
+        try:
+            _verify(state, _exchange(run.process, payload, timeout), native)
+        except (Exception, KeyboardInterrupt) as exc:
+            reason = (
+                "permission denied"
+                if isinstance(exc, PermissionDenied)
+                else "completion unverified"
+            )
+            _record_failure(state, native, reason)
+            raise
     assert run.joined is not None
     return run.joined

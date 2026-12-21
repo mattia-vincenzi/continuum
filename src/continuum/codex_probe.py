@@ -12,6 +12,8 @@ from typing import Any
 
 from continuum.adapters import hook_command, login_status
 
+INVALIDATING_NOTIFICATIONS = ("account/updated", "account/rateLimits/updated", "error")
+
 LIMIT_REASONS = {
     "rate_limit_reached": "rate limit reached",
     "workspace_owner_credits_depleted": "workspace credits depleted",
@@ -79,6 +81,22 @@ def hook_status(result: dict[str, Any], root: Path) -> str:
     return "unknown"
 
 
+def standard_endpoint(config: object) -> bool:
+    """Match observed Codex configuration only. This cannot verify billing."""
+    return (
+        isinstance(config, dict)
+        and "model_provider" in config
+        and config["model_provider"] in (None, "openai")
+        and config.get("chatgpt_base_url")
+        in (
+            "https://chatgpt.com",
+            "https://chatgpt.com/",
+            "https://chatgpt.com/backend-api",
+            "https://chatgpt.com/backend-api/",
+        )
+    )
+
+
 def parse_usage(result: dict[str, Any]) -> Usage:
     limits = result.get("rateLimits")
     if not isinstance(limits, dict):
@@ -144,6 +162,8 @@ async def read_usage(
             if not isinstance(reply, dict):
                 break
             if "id" not in reply:
+                if usage and reply.get("method") in INVALIDATING_NOTIFICATIONS:
+                    raise ValueError("Codex usage observation invalidated.")
                 continue
             if (
                 type(reply["id"]) is int
@@ -162,6 +182,9 @@ async def read_usage(
     if root is not None:
         status = hook_status(await request(4, "hooks/list", {"cwds": [str(root)]}), root)
     if not usage:
+        return Usage(hooks=status)
+    config = await request(5, "config/read", {"cwd": str(root)} if root else {})
+    if not standard_endpoint(config.get("config")):
         return Usage(hooks=status)
     identity = (await request(2, "account/read", {"refreshToken": False})).get("account")
     if not isinstance(identity, dict) or identity.get("type") != "chatgpt":
