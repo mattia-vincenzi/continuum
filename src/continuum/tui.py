@@ -5,6 +5,7 @@ import select
 import subprocess
 import sys
 import termios
+import time
 import tty
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -23,7 +24,15 @@ FOCUS = "bold #667CFA"
 PROVIDERS = {"codex": "#10B981", "claude": "#D97757"}
 WARNING = "bold yellow"
 
+HOME = {
+    "w": "Continue working",
+    "x": "Switch agent",
+    "a": "Auto-switch",
+    "h": "History",
+    ",": "Settings",
+}
 ACTIONS = {
+    "g": "Connect agents",
     "s": "Start, resume or switch",
     "v": "Review saved handoff",
     "1": "New task",
@@ -38,8 +47,38 @@ ACTIONS = {
     "6": "Doctor",
     "i": "Full project status",
     "u": "Codex usage (online)",
-    "a": "Auto-switch (local)",
+    "a": "Auto-switch",
 }
+
+
+PAGES = {"h": "5v87491", ",": "g23uci6s"}
+
+
+def primary_action(status: ProjectStatus) -> str:
+    if status.data["task_status"] == "uncertain" or status.data.get("process_group"):
+        return "8"
+    if status.revision and status.last_action in (
+        "local_limit_switch",
+        "local_turn_switch",
+        "local_session_switch",
+        "local_exit_switch",
+    ):
+        return "v"
+    return "w"
+
+
+def menu(status: ProjectStatus, page: str) -> dict[str, str]:
+    if page:
+        return {key: ACTIONS[key] for key in PAGES[page]}
+    items = HOME.copy()
+    if not status.data["task"]:
+        items["w"] = "Start a task"
+    action = primary_action(status)
+    if action == "8":
+        items["w"] = "Review interruption"
+    elif action == "v":
+        items["w"] = "Review handoff"
+    return items
 
 
 def single_line(value: str) -> str:
@@ -112,9 +151,12 @@ def dashboard(
     height: int,
     ignored: bool,
     branch: str = "unknown",
+    page: str = "",
+    threshold: int = 80,
+    watching: bool = False,
 ) -> Text:
     data = status.data
-    cols = 2 if width >= 80 else 1
+    items = menu(status, page)
     margin = 2 if width >= 60 else 1
     span = max(1, min(104, width - 2 * margin))
     margin = max(0, (width - span) // 2)
@@ -168,50 +210,54 @@ def dashboard(
         if preferred:
             line = paired(line, Text("Preferred", "bold"), span)
         rows.append(line)
+        quota = status.quota(provider, threshold)
+        if quota == "unknown":
+            quota = (
+                "Quota unknown · u Check"
+                if provider == "codex"
+                else "Quota unknown · g Check setup"
+            )
+        if span < 58:
+            quota = quota.replace("primary ", "P ").replace("secondary ", "S ").replace(" · ", " ")
+        if provider == "codex" and watching:
+            quota = "Watch · " + quota
+        indent = 12 if span >= 58 else 2
+        rows.append(Text(" " * indent + quota, WARNING if "!" in quota else "dim"))
     if height >= 17 and "last_observed" in data:
         rows.append(field("Observed", data["last_observed"]))
-    rows.append(field("Quota", "Both unknown"))
     if status.last_prepared != "none":
         rows.append(field("Handoff", status.last_prepared))
     if height >= 17 and status.last_action != "none":
         rows.append(field("Last", status.last_action.replace("_", " ")))
 
-    keys = list(ACTIONS)
-    count = (len(keys) + cols - 1) // cols
-    # Reserve space for the action window, its position and keyboard legend.
+    count = len(items)
     rows = rows[: max(0, height - 5)]
-    if height >= len(rows) + min(7, count) + 3:
+    if height >= len(rows) + count + 3:
         rows.append(Text())
     visible = min(count, max(1, height - len(rows) - 2))
-    first = max(0, min(selected // cols - visible // 2, count - visible))
+    first = max(0, min(selected - visible // 2, count - visible))
     if height >= 3:
         position = f"  {first + 1}–{first + visible} of {count}" if visible < count else ""
-        rows.append(Text("Actions  " + "─" * max(0, span - 9 - len(position)) + position, "dim"))
-    for i in range(first, first + visible):
-        line = Text()
-        for index in range(i * cols, min(len(keys), (i + 1) * cols)):
-            key = keys[index]
+        heading = HOME.get(page, "Actions")
+        rule = "─" * max(0, span - len(heading) - 2 - len(position))
+        rows.append(Text(f"{heading}  {rule}{position}", "dim"))
+    for index, (key, label) in enumerate(items.items()):
+        if first <= index < first + visible:
             active = index == selected
-            entry = Text()
-            entry.append("› " if active else "  ", FOCUS)
-            entry.append(key, "bold reverse" if active else "bold")
-            label = ACTIONS[key]
-            if key == "s":
-                label = "Resume or switch" if data["task"] else "Start a task"
-            entry.append("  " + label, "bold" if active else "")
-            entry.truncate(span // cols, overflow="ellipsis", pad=True)
-            line.append(entry)
-        rows.append(line)
+            entry = Text("› " if active else "  ", FOCUS)
+            if page:
+                entry.append(key + "  ", "bold")
+            entry.append(label, "bold" if active else "")
+            rows.append(entry)
     if height >= 2:
         rows.extend(Text() for _ in range(height - len(rows) - 1))
-        if span >= 56:
-            footer = hints("↑↓←→ Move", "Enter Select", "i Details", "r Refresh", "q Quit")
-        elif span >= 38:
-            footer = hints("↑↓ Move", "Enter", "r Refresh", "q Quit")
-        elif span >= 31:
-            footer = hints("↑↓ Move", "Enter Select", "q Quit")
+        back = "q Back" if page else "q Quit"
+        if span >= 53:
+            footer = hints("↑↓ Move", "Enter Select", "Tab Switch", "? Help", back)
+        elif span >= 33:
+            footer = hints("↑↓ Move", "Enter", "? Help", back)
         else:
-            footer = hints("Enter Select", "q Quit")
+            footer = hints("Enter", "?", back)
         rows.append(footer)
     for line in rows:
         line.truncate(span, overflow="ellipsis")
@@ -232,10 +278,13 @@ def navigation(console: Console) -> Iterator[int]:
         console.show_cursor(True)
 
 
-def read_key(fd: int, console: Console, size: tuple[int, int]) -> str:
+def read_key(fd: int, console: Console, size: tuple[int, int], tick: bool = False) -> str:
+    started = time.monotonic()
     while not select.select([fd], [], [], 0.25)[0]:
         if console.size != size:
             return "resize"
+        if tick and time.monotonic() - started >= 5:
+            return "tick"
     raw = os.read(fd, 1)
     if not raw or raw in (b"\x03", b"\x04"):
         raise EOFError
@@ -266,34 +315,57 @@ class Dashboard:
     def __init__(self, console: Console, root: Path) -> None:
         self.console = console
         self.root = root
+        self.threshold = 80
+        self.watching = False
         self.selected = 0
 
     def draw(self, content: Text) -> None:
         self.console.print(Control.home(), Screen(content), sep="", end="")
 
     def choose(self, status: ProjectStatus, ignored: bool) -> str:
-        keys = list(ACTIONS)
         branch = branch_name(self.root)
+        page = ""
+        selected = self.selected
         with navigation(self.console) as fd:
             while True:
                 w, h = self.console.size
-                self.draw(dashboard(self.root, status, self.selected, w, h, ignored, branch))
-                key = read_key(fd, self.console, (w, h))
-                step = 2 if w >= 80 else 1
-                motion = {
-                    "up": -step,
-                    "down": step,
-                    "left": -1,
-                    "right": 1,
-                    "j": step,
-                    "k": -step,
-                    "\t": 1,
-                }
-                if key in motion:
-                    self.selected = (self.selected + motion[key]) % len(keys)
-                elif key in ("\n", "\r"):
-                    return keys[self.selected]
-                elif key in keys or key in ("r", "q"):
+                keys = list(menu(status, page))
+                self.draw(
+                    dashboard(
+                        self.root,
+                        status,
+                        selected,
+                        w,
+                        h,
+                        ignored,
+                        branch,
+                        page,
+                        self.threshold,
+                        self.watching,
+                    )
+                )
+                key = read_key(fd, self.console, (w, h), not page)
+                if key == "tick":
+                    return key
+                if key in ("up", "k", "down", "j"):
+                    selected = (selected + (-1 if key in ("up", "k") else 1)) % len(keys)
+                    if not page:
+                        self.selected = selected
+                    continue
+                if key in ("q", "escape", "left") and page:
+                    page, selected = "", self.selected
+                    continue
+                if key in ("\n", "\r"):
+                    key = keys[selected]
+                if key in PAGES:
+                    page, selected = key, 0
+                elif key == "\t":
+                    return "x"
+                elif key == "w":
+                    return primary_action(status)
+                elif key in ACTIONS or key in ("x", "r", "q", "?"):
+                    if key == "a":
+                        self.selected = 0
                     return key
 
     def view(self, title: str, body: str, *, export: bool = False) -> str:

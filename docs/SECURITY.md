@@ -16,3 +16,25 @@ The optional Claude failure hook keeps a fixed diagnostic label and
 correlation IDs. Raw error details and rendered failure messages are
 discarded. Failure reports cannot grant approval or trigger fallback.
 Check native billing and the working tree before reviewed recovery.
+
+For optional SessionEnd capture, Continuum checks the hook's ancestor
+chain and samples descendants of a recognized foreground leader. It
+keeps only numeric process and group IDs as process evidence in private
+SQLite. Handoffs and shared JSONL exclude these IDs. It requests no
+process arguments or environment. The snapshot is bounded to 128
+descendants and requires the hook to be reachable. Missing evidence
+blocks `--after-exit`. A process tree can change during sampling. A
+matching name and an empty set of observed jobs cannot prove that all
+work has stopped or authorize dispatch.
+
+## Dashboard quota snapshots
+
+Connect agents runs native login diagnostics only on explicit selection.
+Creating project settings requires another choice. It never grants
+native trust or overwrites settings. The dashboard reads from the private
+SQLite journal. Optional quota reporting stores one latest timestamp,
+usage percentages and a block flag per provider in a separate table.
+No raw status line, account identifiers or billing amounts are cached.
+The display hides future and stale readings. The latest row can remain
+on disk until replaced, including after switching accounts. These
+observations never enter handoffs, history exports or routing decisions.

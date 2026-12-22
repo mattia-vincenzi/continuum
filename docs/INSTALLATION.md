@@ -29,7 +29,9 @@ Troubleshooting: missing binaries → follow official install docs; unknown quot
 ## Verified versions on the target Mac
 
 The user-level command was updated on 2026-12-21 from the verified wheel.
-All 17 installed Python modules matched the workspace. Simulated manual
+All 17 installed Python modules matched the workspace at installation.
+That build predates the SessionEnd and helper checks. Use the same
+updated checkout for the hook and watch when testing `--after-exit`. Simulated manual
 and automatic local handoffs passed in a disposable Git project. The version remains
 0.1.0.dev0 across development builds.
 

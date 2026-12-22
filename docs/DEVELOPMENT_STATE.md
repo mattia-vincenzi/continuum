@@ -1,9 +1,174 @@
-# Development state · 2026-12-21
+# Development state · 2026-12-22
 
 0.1.0.dev0 · macOS arm64 · Manual handoffs verified in both directions.
 Read COMMANDS.md for the opt-in workflow and ADR-001.md for launch gates.
 
-## Latest handoff · 2026-12-21 · Foreground exit check
+## Latest handoff · 2026-12-22 · Connect agents and local quota snapshots
+
+- src/continuum/cli.py, adapters.py and tui.py add Settings → Connect
+  agents (g). Native login checks and local file checks are separate.
+  Default cancel. Create missing files only, with SessionEnd, Claude
+  failure labels and an opt-in dashboard status line. Native trust and
+  actual hook delivery need separate verification.
+- usage.py and store.py keep one validated reading per provider in the
+  optional SQLite quota_cache table. No watermark, handoff or routing
+  changes. Percentages go stale after ten minutes. Home reloads locally
+  after five idle seconds. Press u for once or watch (every five minutes
+  while idle on Home). Stop with u → stop or quit. Plain usage and
+  existing Claude status lines do not opt into storage. See COMMANDS.md.
+- Added tests/test_connections.py and updated README, COMMANDS,
+  DESIGN_SYSTEM, ROADMAP, MANUAL_TESTS, SECURITY and this file.
+  macOS arm64 Python 3.14.5, .venv/bin/pytest -q --tb=short passed 448.
+  After the final unknown-state hint, 59 tests passed across test_tui,
+  test_connections and test_usage. Ruff check ., Ruff format --check
+  src tests scripts, mypy src scripts/check_install.py and git diff
+  --check passed. Temporary PTY tested Settings → both → u → once and
+  the warning with simulated logins and quota. The actual generated
+  Claude command consumed synthetic status input in a temporary project.
+- No live quota request, prompt, hook installation in this checkout or
+  global reinstall during implementation. Earlier doctor --auth found
+  both native logins on the host. Next run the Connect agents manual
+  checklist with real metadata and repeat native --after-exit helper
+  trials with consent. Linux verification pending for these changes.
+
+## Earlier handoff · 2026-12-22 · Five dashboard actions and exit-aware limit watch
+
+- src/continuum/tui.py and cli.py now show five actions. Enter on the
+  first row starts or continues work, reviews an interruption or reopens
+  a saved handoff after a local switch. Tab prepares the other provider
+  with stored preferences. History and Settings group the advanced actions.
+  Press ? for shortcuts or s for explicit provider and model selection.
+  The basic terminal fallback is unchanged.
+- auto_switch.py reports prompt and reply waits separately. During a
+  five-minute Codex quota wait it checks the local journal every two
+  seconds for conflicting activity. The Codex-only dashboard option
+  codex-limit-after-exit-online combines --on-limit and --after-exit.
+  Sharing and history remain explicit. No native launch or prompt sent.
+- Updated README, COMMANDS, DESIGN_SYSTEM, ROADMAP, MANUAL_TESTS,
+  tests/test_tui.py and tests/test_auto_switch.py. Inspected sample
+  renders at 80×24, 40×15 and 32×10. Tested a real PTY with simulated
+  hook evidence, including help, submenus, interruption review and Tab.
+- macOS arm64 Python 3.14.5, .venv/bin/pytest -q --tb=short passed 438.
+  After final focus and label adjustments reran pytest -q tests/test_tui.py
+  tests/test_auto_switch.py --tb=short (81 passed). Ruff check .,
+  Ruff format --check src tests scripts, mypy src scripts/check_install.py,
+  continuum doctor (offline) and git diff --check passed.
+- Next repeat the native macOS --after-exit helper trials in both
+  directions with consent. Quota and exit combinations used fixtures.
+  Repeat Linux verification before packaging. The installed global tool
+  is unchanged. ADR 001 still blocks unattended dispatch.
+
+## Earlier handoff · 2026-12-21 · Observed helpers in separate groups
+
+- Reproduced the foreground group disappearing while another job lived.
+  supervisor.py now samples reachable descendants during SessionEnd via
+  macOS libproc or Linux per-thread /proc children. cli.py passes numeric
+  IDs to store.py. auto_switch.py checks all recorded IDs before quota
+  polling and again before commit. Old captures without helper evidence
+  block --after-exit. --after-session remains available independently.
+  No schema change, native launch, provider prompt or global installation.
+- Updated tests/test_supervisor.py and tests/test_auto_switch.py, README,
+  COMMANDS, INSTALLATION, MANUAL_TESTS, SECURITY, ROADMAP and this log.
+  Tested isolated sessions, late edits, rollback, invalid evidence,
+  missing hooks, denied access, timeouts and descendant bounds.
+- .venv/bin/pytest -q --tb=short passed 432 on macOS arm64 Python 3.14.5
+  and 432 on Ubuntu 26.04.1 ARM64 Python 3.12.13 in Multipass. Repeated
+  10 process tests three times per OS, all passed. Ruff check . and mypy
+  src scripts/check_install.py passed on both. Ruff format --check src
+  tests scripts and git diff --check passed on Mac.
+- uv build --wheel --no-config --no-cache --out-dir dist/helpers-1221.
+  SHA256 70b52e604c79b2acef120b2160022d6a1531512e8ac0db7f6863e2e6a12426ab.
+  scripts/check_install.py --wheel with --python 3.12 and 3.14 on Mac
+  and 3.12 on Ubuntu passed in disposable installs. VM removed.
+- Temporary PTY trials used simulated foreground executables and real
+  SessionEnd hook commands. A separate session survived the leader for
+  five seconds. The watch waited then prepared revision 2 in both
+  directions on both platforms. On Mac the initial fixture kept PTY
+  descriptors open, obscuring the timing. Closing them in the helper
+  and writing its PID to a temporary file fixed the fixture.
+- Next repeat native macOS trials with updated hooks when the user is
+  available. Earlier live tests covered only the foreground group.
+  Workers reparented before capture or spawned later can escape the
+  snapshot. No proof of full shutdown or whole-turn billing protection.
+  ADR 001 still blocks dispatch. No automatic retry or active monitor.
+
+## Earlier handoff · 2026-12-21 · Both foreground exit directions verified
+
+- Updated this log and ROADMAP. The uninterrupted Codex watch exited
+  successfully. History showed SessionEnd for group 48089 at 21:46:49 UTC
+  and local_exit_switch at 21:46:50. Status and export claude 4 --stdout
+  confirmed the same session and pending task, no history excerpts and
+  clean Git in /private/tmp/continuum-process-exit.PMCYIa12. No launch.
+- After the switch, ps found none of the five observed PIDs and lsof
+  showed only the shell and inspection tools in the project. This does
+  not establish when the separate helper groups exited. Next simulate
+  a helper surviving in a separate process group and evaluate how to
+  detect it before dispatch. ADR 001 launch gates remain in force.
+
+## Earlier handoff · 2026-12-21 · Claude foreground exit verified
+
+- Updated this log and ROADMAP. In /private/tmp/continuum-process-exit.PMCYIa12
+  the uninterrupted watch exited successfully. History showed SessionEnd
+  for group 45996 at 21:43:50 UTC and local_exit_switch at 21:43:52.
+  ps found the leader gone. Status and export codex 3 --stdout confirmed
+  the same session and pending task, no history excerpts, clean Git and
+  no native launch. Detached processes remain outside this check.
+- Started auto-switch --share --after-exit --no-history --hours 1 outside
+  the sandbox for revision 3. Monitor still running. doctor --codex-hooks
+  confirmed all three hooks enabled and trusted. export codex 3 --stdout
+  valid, capture --json showed no matching prompt yet. lsof and ps
+  confirmed foreground leader 48089. Helpers 48132, 48133 and 48211
+  belong to separate groups 48132 and 48133 outside the watch. After
+  submission, capture --json and history confirmed revision 3 paired
+  with CONTINUUM_PROCESS_EXIT_OK from gpt-6.3-astra at 21:45:57 UTC.
+  Git clean. Watch waiting for SessionEnd. Next exit Codex normally,
+  check all helpers and verify the local Claude revision 4.
+
+## Earlier handoff · 2026-12-21 · Claude foreground title
+
+- Claude 2.1.354 appeared as bare claude in ps. Updated supervisor.py
+  to resolve short macOS titles via libproc proc_pidpath. Added tests
+  in test_supervisor.py for versioned, unrelated and missing paths.
+  Ruff check, mypy src scripts/check_install.py and 79 supervisor and
+  auto_switch tests passed. Full suite not rerun for this patch.
+- lsof and ps confirmed Claude foreground group 45996. With only the
+  initial parent PID substituted, the checkout probe identified that
+  live group. Actual hook ancestry remains unverified. Four hooks
+  configured, export claude 2 --stdout valid, reverse monitor running.
+  After manual submission, capture --json and history --limit 2 showed
+  Claude revision 2 paired with CONTINUUM_PROCESS_EXIT_OK at 21:43:19 UTC.
+  Model unknown, Git clean. Watch waiting for SessionEnd. Next exit Claude
+  normally and check group absence and the local Codex revision.
+
+## Earlier handoff · 2026-12-21 · Codex group confirmed after monitor restart
+
+- Updated this log and ROADMAP. SessionEnd at 21:40:40 UTC recorded
+  exit_group 43691. The sandbox denied the watch's process check
+  (EPERM). No revision was saved and export claude 2 failed as expected.
+  Outside the sandbox ps found none of the four observed PIDs. Restarting
+  auto-switch --share --after-exit --no-history --hours 1 verified absence
+  and prepared Claude revision 2 without another prompt. This was a
+  post-exit check, not an uninterrupted watch. Git clean, status showed
+  local_exit_switch, same pending task and session. No launch.
+- In the same trial, hooks claude --session-end --failures --install
+  and --check confirmed all four configured. export claude 2 --stdout
+  remained valid. Started the reverse one-hour watch outside the sandbox.
+  Next open Claude, check trust and foreground group before submission.
+
+## Earlier handoff · 2026-12-21 · Codex foreground trial armed
+
+- Updated this log only. In /private/tmp/continuum-process-exit.PMCYIa12,
+  doctor --codex-hooks reported prompt, stop and SessionEnd trusted and
+  enabled. lsof identified Codex and three helpers. ps confirmed PID,
+  PGID and foreground PGID all 43691. Codex 0.178.0, Claude 2.1.354.
+- Verified export codex 1 --stdout and started the checkout's auto-switch
+  --share --after-exit --no-history --hours 1. No model prompt sent by
+  Continuum. After manual submission, capture --json and history --limit 3
+  confirmed revision 1 paired with CONTINUUM_PROCESS_EXIT_OK from
+  gpt-6.3-astra. Git clean. Monitor waiting for SessionEnd, no Claude
+  revision. Next exit Codex normally and verify group disappearance.
+
+## Earlier handoff · 2026-12-21 · Foreground exit check
 
 - Added CLI --after-exit and TUI after-exit in cli.py and auto_switch.py.
   supervisor.py checks the SessionEnd hook's ancestors for a same-user

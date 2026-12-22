@@ -70,7 +70,10 @@ def test_watch_before_prompt(state):
             state.record(Event("codex", "n", "t", "prompt", "unknown", body))
 
     auto_switch.time.sleep.side_effect = capture
-    assert run("--share").exit_code == 0
+    result = run("--share")
+    assert result.exit_code == 0
+    assert "Waiting for the prepared prompt" in result.output
+    assert "Waiting for the matching reply" in result.output
     assert auto_switch.time.sleep.call_count == 2
     assert "done" in state.verify_revision("claude", 2)
 
@@ -129,7 +132,8 @@ def test_online_threshold_only_warns(state):
     auto_switch.time.sleep.side_effect = None
     result = run("--share", "--on-limit")
     assert result.exit_code == 0, result.output
-    auto_switch.time.sleep.assert_called_once_with(300)
+    assert sum(c.args[0] for c in auto_switch.time.sleep.call_args_list) == 300
+    assert auto_switch.probe.await_count == 2
     assert "99% used" in result.output
     assert state.status().last_action == "local_limit_switch"
     assert state.status().revision == ("claude", 2)
@@ -317,15 +321,19 @@ def test_no_session_end_on_clear_or_late_exit(state):
 
 
 @pytest.mark.parametrize("provider", ["codex", "claude"])
-def test_after_exit_waits_for_last_group_member(state, monkeypatch, provider):
+@pytest.mark.parametrize("separate", [False, True])
+def test_after_exit_waits_for_last_group_member(state, monkeypatch, provider, separate):
     import sys
 
     cli.install_hooks(state.root, provider, session_end=True)
     pair(state, provider)
     program = [sys.executable, "-I", "-c", "input()"]
     with subprocess.Popen(program, stdin=subprocess.PIPE, process_group=0) as leader:
-        with subprocess.Popen(program, stdin=subprocess.PIPE, process_group=leader.pid) as helper:
+        with subprocess.Popen(
+            program, stdin=subprocess.PIPE, process_group=0 if separate else leader.pid
+        ) as helper:
             monkeypatch.setattr(cli, "foreground_agent_group", lambda _: leader.pid)
+            monkeypatch.setattr(cli, "exit_helpers", lambda _: [helper.pid])
             assert end_session(state, provider).exit_code == 0
             before = state.status()
             leader.communicate(b"exit\n", timeout=3)
@@ -344,6 +352,7 @@ def test_after_exit_waits_for_last_group_member(state, monkeypatch, provider):
             assert state.status().last_action == "local_exit_switch"
             target = "claude" if provider == "codex" else "codex"
             assert "exit_group" not in state.verify_revision(target, 2)
+            assert "exit_helpers" not in state.verify_revision(target, 2)
             assert b"exit_group" not in state.export_history(limit=20, notes=True, save=False)
 
 
@@ -363,9 +372,13 @@ def test_after_exit_refuses_missing_or_invalid_evidence(state, group):
 def test_after_exit_rechecks_before_commit(state, monkeypatch, race):
     cli.install_hooks(state.root, "codex", session_end=True)
     pair(state)
-    state.record(Event("codex", "native", "", "session_end", "unknown", "other"), exit_group=123)
+    state.record(
+        Event("codex", "native", "", "session_end", "unknown", "other"),
+        exit_group=123,
+        helpers=[124],
+    )
     before = state.status()
-    checks = Mock(side_effect=[True, False] if race == "reused" else [False, True])
+    checks = Mock(side_effect=[True, True, True, False] if race == "reused" else [False, True])
     monkeypatch.setattr(auto_switch, "group_departed", checks)
     if race == "denied":
         checks.side_effect = PermissionError("group access denied")
@@ -379,4 +392,88 @@ def test_after_exit_rechecks_before_commit(state, monkeypatch, race):
     assert result.exit_code == 1 and result.stderr
     assert state.status() == before
     if race == "reused":
-        assert checks.call_count == 2
+        assert checks.call_count == 4
+
+
+@pytest.mark.parametrize("helpers", [None, [], [True], [-1], [1], [2**31], [123], "123", [5] * 257])
+def test_missing_or_invalid_helpers_block_exit_watch(state, helpers):
+    cli.install_hooks(state.root, "codex", session_end=True)
+    pair(state)
+    state.record(
+        Event("codex", "native", "", "session_end", "unknown", "other"),
+        exit_group=123,
+        helpers=helpers,
+    )
+    before = state.status()
+    result = run("--share", "--after-exit", "--on-limit")
+    assert result.exit_code == 1 and "Incomplete process group" in result.stderr
+    auto_switch.probe.assert_not_awaited()
+    assert state.status() == before
+    assert run("--share", "--after-session").exit_code == 0
+
+
+def test_separate_helper_late_edit_prevents_quota_and_switch(state):
+    import sys
+
+    cli.install_hooks(state.root, "codex", session_end=True)
+    pair(state)
+    with (
+        subprocess.Popen([sys.executable, "-I", "-c", "pass"], process_group=0) as leader,
+        subprocess.Popen(
+            [sys.executable, "-I", "-c", "input(); open('dirty.txt','w').write('late edit')"],
+            start_new_session=True,
+            stdin=subprocess.PIPE,
+        ) as helper,
+    ):
+        leader.wait(timeout=3)
+        state.record(
+            Event("codex", "native", "", "session_end", "unknown", "other"),
+            exit_group=leader.pid,
+            helpers=[helper.pid],
+        )
+        before = state.status()
+        auto_switch.time.sleep.side_effect = lambda _: helper.communicate(b"go\n", timeout=3)
+        result = run("--share", "--after-exit", "--on-limit")
+        assert "Worktree changed" in result.stderr
+        assert (state.root / "dirty.txt").read_text() == "late edit"
+        auto_switch.probe.assert_not_awaited()
+        assert state.status() == before
+
+
+def test_quota_wait_detects_new_activity_before_next_probe(state):
+    pair(state)
+    auto_switch.probe.side_effect = [Usage(included=True)]
+    auto_switch.time.sleep.side_effect = lambda _: state.next_step("Task changed")
+    result = run("--share", "--on-limit")
+    assert result.exit_code == 1
+    auto_switch.time.sleep.assert_called_once_with(2)
+    auto_switch.probe.assert_awaited_once()
+    assert state.status().revision == ("codex", 1)
+
+
+def test_tui_limit_after_exit_reopens_verified_revision(state, monkeypatch):
+    from continuum import tui
+
+    cli.install_hooks(state.root, "codex", session_end=True)
+    pair(state)
+    state.record(
+        Event("codex", "native", "", "session_end", "unknown", "other"),
+        exit_group=123,
+        helpers=[124],
+    )
+    departed = Mock(side_effect=[True, False, True, True, True, True])
+    monkeypatch.setattr(auto_switch, "group_departed", departed)
+    auto_switch.time.sleep.side_effect = lambda _: auto_switch.probe.assert_not_awaited()
+    auto_switch.probe.side_effect = [Usage(included=False, limit_reason="rate limit reached")]
+    screen = Mock()
+    screen.choose.side_effect = ["a", "q"]
+    screen.view.return_value = "back"
+    answers = Mock(side_effect=["codex-limit-after-exit-online", "no-history"])
+    monkeypatch.setattr(cli.Prompt, "ask", answers)
+    cli.manage(state, Settings(), screen)
+    assert "codex-limit-after-exit-online" in answers.call_args_list[0].kwargs["choices"]
+    assert departed.call_count == 6
+    auto_switch.probe.assert_awaited_once()
+    assert screen.view.call_args.args[1] == state.verify_revision("claude", 2)
+    assert tui.primary_action(state.status()) == "v"
+    assert tui.menu(state.status(), "")["w"] == "Review handoff"

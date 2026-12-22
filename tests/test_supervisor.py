@@ -406,3 +406,86 @@ def test_unverified_foreground_group(monkeypatch, row):
 
     monkeypatch.setattr(subprocess, "run", ps)
     assert supervisor.foreground_agent_group("codex") is None
+
+
+@pytest.mark.parametrize("image", [b"/home/test/claude/versions/2.1.354", b"/bin/other", b""])
+def test_short_claude_title_requires_kernel_path(monkeypatch, image):
+    import ctypes
+    import os
+    from unittest.mock import Mock
+
+    from continuum import supervisor
+
+    def lookup(pid, buffer, size):
+        assert pid == 222 and size == len(buffer)
+        buffer.value = image
+        return len(image)
+
+    library = Mock()
+    library.proc_pidpath.side_effect = lookup
+    monkeypatch.setattr(ctypes, "CDLL", lambda _: library)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "getppid", lambda: 222)
+    row = f"1 222 222 {os.getuid()} claude\n"
+    monkeypatch.setattr(
+        subprocess, "run", Mock(return_value=subprocess.CompletedProcess([], 0, row))
+    )
+    expected = 222 if image.endswith(b"2.1.354") else None
+    assert supervisor.foreground_agent_group("claude") == expected
+
+
+def test_real_helper_snapshot_with_separate_session(tmp_path):
+    """The simulated agent starts a helper and a hook in distinct groups."""
+    import json
+
+    from continuum import supervisor
+
+    hook = """
+import os, json, sys
+sys.path.insert(0,sys.argv[1])
+from continuum.supervisor import exit_helpers
+print(json.dumps([os.getpid(),exit_helpers(os.getppid())]))
+"""
+    agent = """
+import subprocess, sys
+with subprocess.Popen([sys.executable, "-I", "-c", "input()"],
+                      stdin=subprocess.PIPE, start_new_session=True) as helper:
+    print(helper.pid, flush=True)
+    subprocess.run([sys.executable, "-I", "-c", sys.argv[1], sys.argv[2]],
+                   check=True, process_group=0, timeout=4)
+    helper.communicate(b"stop\\n", timeout=3)
+"""
+    source = str(Path(supervisor.__file__).resolve().parents[1])
+    output = subprocess.check_output(
+        [*fake(agent), hook, source], cwd=tmp_path, process_group=0, timeout=10
+    )
+    helper, result = output.splitlines()
+    hook_pid, observed = json.loads(result)
+    assert observed == sorted([int(helper), hook_pid])
+
+
+@pytest.mark.parametrize("problem", ["denied", "gone", "cycle", "many", "timeout", "missing_hook"])
+def test_unverified_helper_snapshot(monkeypatch, problem):
+    import os
+    from unittest.mock import Mock
+
+    from continuum import supervisor
+
+    monkeypatch.setattr(os, "getpid", lambda: 333)
+    monkeypatch.setattr(os, "getpgid", lambda pid: pid)
+    children = Mock(side_effect=[[333], []])
+    monkeypatch.setattr(supervisor, "_children", children)
+    if problem == "denied":
+        children.side_effect = PermissionError
+    elif problem == "gone":
+        children.side_effect = [[333], ProcessLookupError]
+    elif problem == "cycle":
+        children.side_effect = [[333], [222]]
+    elif problem == "many":
+        children.side_effect = [list(range(333, 500))]
+    elif problem == "timeout":
+        monkeypatch.setattr(supervisor, "time", Mock())
+        supervisor.time.monotonic.side_effect = [1.0, 2.0]
+    else:
+        children.side_effect = [[]]
+    assert supervisor.exit_helpers(222) is None

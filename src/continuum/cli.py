@@ -25,6 +25,7 @@ from rich.text import Text
 
 from continuum import __version__, tui
 from continuum.adapters import (
+    HOOK_FILES,
     configured_hooks,
     hook_events,
     hook_settings,
@@ -38,8 +39,8 @@ from continuum.config import Settings, load
 from continuum.context import checkpoint as git_checkpoint
 from continuum.routing import Failure
 from continuum.store import Capture, ProjectStatus, Store, project_root
-from continuum.supervisor import foreground_agent_group
-from continuum.usage import Notice, claude_notice, codex_notice
+from continuum.supervisor import exit_helpers, foreground_agent_group
+from continuum.usage import Notice, Quota, claude_notice, claude_quota, codex_notice
 
 app = typer.Typer(no_args_is_help=False, help="Local AI coding session manager.")
 console = Console(no_color="NO_COLOR" in os.environ)
@@ -79,6 +80,7 @@ def status_panel(state: Store) -> ProjectStatus:
     table = Table.grid(padding=(0, 2))
     table.add_column(style="bold")
     table.add_column()
+    threshold = settings().warn_at
     for key, value in [
         ("Project", str(state.root)),
         ("Session", data["session_id"]),
@@ -97,7 +99,8 @@ def status_panel(state: Store) -> ProjectStatus:
             "Supervision",
             "run open · inspect before recovery" if data.get("process_group") else "idle",
         ),
-        ("Quota", "Codex: unknown | Claude: unknown"),
+        ("Codex quota", status.quota("codex", threshold)),
+        ("Claude quota", status.quota("claude", threshold)),
     ]:
         table.add_row(key, Text(value))
     if status.failure:
@@ -297,6 +300,9 @@ def play_usage_sound() -> None:
 
 @app.command()
 def usage(
+    dashboard: Annotated[
+        bool, typer.Option("--dashboard", help="Save percentages for this project.")
+    ] = False,
     warn_at: Threshold = None,
     watch: Annotated[bool, typer.Option("--watch")] = False,
     bell: Annotated[
@@ -310,11 +316,20 @@ def usage(
     if sound and platform.system() != "Darwin":
         raise typer.BadParameter("--sound requires macOS. Use --bell for terminal alerts.")
     warn_at = warn_at or settings().warn_at
+    cache = store(create=False) if dashboard else None
+    if cache and (not cache.exists or not cache.ignored()):
+        raise typer.BadParameter("Initialize this project and exclude .continuum/ first.")
     previous = Notice("", False)
     while True:
         result = asyncio.run(probe())
         typer.echo(time.strftime("%Y-%m-%d %H:%M:%S %Z"))
         notice = report_usage(result, warn_at)
+        if cache:
+            try:
+                cache.save_quota("codex", Quota.codex(result))
+            except (OSError, sqlite3.Error, ValueError):
+                typer.echo("Dashboard update failed. Check project privacy and locks.", err=True)
+                raise typer.Exit(1) from None
         if (notice.warning and not previous.warning) or (notice.switch and not previous.switch):
             if bell and sys.stdout.isatty():
                 typer.echo("\a", nl=False)
@@ -330,9 +345,22 @@ def usage(
 
 
 @app.command("claude-status", hidden=True)
-def claude_status(warn_at: Threshold = 80) -> None:
+def claude_status(
+    warn_at: Threshold = 80, dashboard: Annotated[bool, typer.Option("--dashboard")] = False
+) -> None:
     """Show only allowlisted quota percentages from Claude status line stdin."""
-    typer.echo(claude_notice(sys.stdin.buffer.read(1048577), warn_at or 80).text)
+    raw = sys.stdin.buffer.read(1048577)
+    typer.echo(claude_notice(raw, warn_at or 80).text)
+    if dashboard:
+        try:
+            state = store(create=False)
+            if state.exists and "statusLine" in configured_hooks(
+                state.root, "claude", dashboard_threshold=warn_at or 80
+            ):
+                state.save_quota("claude", claude_quota(raw))
+        except (OSError, ValueError, sqlite3.Error):
+            # A busy journal must never break the native status line.
+            pass
 
 
 def transfer_warning(provider: str) -> None:
@@ -388,20 +416,128 @@ def review_saved(state: Store, screen: tui.Dashboard, expected: str | None = Non
     )
 
 
+def connect_agents(state: Store, prefs: Settings) -> None:
+    """Review native logins and opt into project-only hooks without overwriting files."""
+    console.print(Text(f"Project · {state.root}"))
+    console.print("Checking native logins. No model prompt or quota request.")
+    missing = []
+    for provider, filename in HOOK_FILES.items():
+        claude = provider == "claude"
+        path = state.root / f".{provider}" / filename
+        console.print(Text(f"{provider.title()} · login {login_status(provider)}"))
+        try:
+            configured = configured_hooks(
+                state.root,
+                provider,
+                failures=claude,
+                session_end=True,
+                dashboard_threshold=prefs.warn_at,
+            )
+        except (ValueError, OSError):
+            console.print(Text(f"  Cannot verify .{provider}/{filename}. Review manually."))
+            continue
+        required = list(hook_events(provider, claude, True))
+        if claude:
+            required.append("statusLine")
+        absent = [key for key in required if key not in configured]
+        if not absent:
+            console.print("  Project settings configured. Verify native trust separately.")
+        elif os.path.lexists(path):
+            console.print(
+                Text(f"  Existing .{provider}/{filename} preserved. Check " + ", ".join(absent))
+            )
+            flags = " --failures --status-line --dashboard" if claude else ""
+            console.print(Text(f"  Compare with continuum hooks {provider} --session-end{flags}"))
+        else:
+            missing.append(provider)
+            console.print(Text(f"  Can create .{provider}/{filename}"))
+    if missing:
+        if not state.ignored():
+            raise ValueError("Exclude .continuum/ from Git before connecting agents.")
+        console.print(
+            "Hooks record prompts, final replies and session ends in private project storage."
+        )
+        if "claude" in missing:
+            console.print(
+                "Claude also records failure labels and shares status line percentages locally."
+            )
+        console.print(Text(f"Hook interpreter · {sys.executable}"))
+        console.print(
+            "Keep these machine-specific settings out of Git. Existing files are preserved."
+        )
+        choices = ["cancel", *missing]
+        if len(missing) == 2:
+            choices.append("both")
+        choice = Prompt.ask("Create project settings?", choices=choices, default="cancel")
+        for provider in missing:
+            if choice not in (provider, "both"):
+                continue
+            if not state.ignored():
+                raise ValueError("Project privacy changed. Recheck Git exclusions.")
+            claude = provider == "claude"
+            try:
+                path = install_hooks(
+                    state.root,
+                    provider,
+                    session_end=True,
+                    failures=claude,
+                    status_line=claude,
+                    dashboard=claude,
+                    threshold=prefs.warn_at,
+                )
+                console.print(Text(f"Created {path.relative_to(state.root)}"))
+            except (OSError, ValueError):
+                console.print(
+                    Text(f"Could not create {provider} settings. Check paths and permissions.")
+                )
+    console.print(
+        "Restart the native CLIs. Review hook trust, then press c after a turn to check capture."
+    )
+    console.print("Use u for Codex quota. Claude reports through its status line.")
+    Prompt.ask("Press Enter to return", default="", show_default=False)
+
+
 def manage(state: Store, prefs: Settings, screen: tui.Dashboard | None) -> None:
+    next_probe: float | None = None
     if not screen:
         console.print("CONTINUUM  -  Switch agents. Keep building.")
     while True:
         try:
             if screen:
                 panel = state.status()
+                screen.threshold = prefs.warn_at
+                screen.watching = next_probe is not None
                 choice = screen.choose(panel, state.ignored())
+                if choice == "tick":
+                    if next_probe is None or time.monotonic() < next_probe:
+                        continue
+                    choice = "poll"
                 if choice == "q":
                     break
                 if choice == "r":
                     continue
+                if choice == "?":
+                    shortcuts = {
+                        **tui.menu(panel, ""),
+                        **tui.ACTIONS,
+                        "r": "Refresh",
+                        "q": "Back or quit",
+                    }
+                    screen.view(
+                        "Shortcuts",
+                        "Tab  Switch agent\n"
+                        + "\n".join(f"{key}    {label}" for key, label in shortcuts.items()),
+                    )
+                    continue
                 console.clear()
-                console.print(Text(tui.ACTIONS[choice], style="bold blue"))
+                console.print(
+                    Text(
+                        ({**tui.ACTIONS, **tui.menu(panel, ""), "poll": "Refreshing Codex quota…"})[
+                            choice
+                        ],
+                        style="bold blue",
+                    )
+                )
             else:
                 panel = status_panel(state)
                 menu = {**tui.ACTIONS, "q": "Quit"}
@@ -426,13 +562,21 @@ def manage(state: Store, prefs: Settings, screen: tui.Dashboard | None) -> None:
                 continue
             if choice == "q":
                 break
-            if choice == "s":
+            if choice == "g":
+                connect_agents(state, prefs)
+                continue
+            if choice in ("s", "w", "x"):
                 current = state.snapshot()
                 objective = None if current["task"] else Prompt.ask("Task objective (no secrets)")
-                provider = Prompt.ask(
-                    "Target", choices=["codex", "claude"], default=current["preferred_provider"]
-                )
-                model = Prompt.ask("Model preference", default=current["model_" + provider])
+                provider = current["preferred_provider"]
+                if choice == "s":
+                    provider = Prompt.ask("Target", choices=["codex", "claude"], default=provider)
+                    model = Prompt.ask("Model preference", default=current["model_" + provider])
+                else:
+                    if choice == "x":
+                        provider = "claude" if provider == "codex" else "codex"
+                    model = current["model_" + provider]
+                    console.print(Text(f"{provider.title()} · {model} · model preference"))
                 no_history = (
                     objective is not None
                     or Prompt.ask(
@@ -509,7 +653,11 @@ def manage(state: Store, prefs: Settings, screen: tui.Dashboard | None) -> None:
                         "after-turn",
                         "after-session",
                         "after-exit",
-                        "codex-limit-online",
+                        *(
+                            ["codex-limit-online", "codex-limit-after-exit-online"]
+                            if panel.data["preferred_provider"] == "codex"
+                            else []
+                        ),
                     ],
                     default="cancel",
                 )
@@ -528,32 +676,49 @@ def manage(state: Store, prefs: Settings, screen: tui.Dashboard | None) -> None:
                         prefs,
                         hours=8,
                         no_history=history_mode == "no-history",
-                        on_limit=mode == "codex-limit-online",
+                        on_limit=mode in ("codex-limit-online", "codex-limit-after-exit-online"),
                         after_session=mode == "after-session",
-                        after_exit=mode == "after-exit",
+                        after_exit=mode in ("after-exit", "codex-limit-after-exit-online"),
                     )
                 except KeyboardInterrupt:
                     continue
                 if screen:
                     review_saved(state, screen, prepared)
-            elif choice == "u":
-                if (
-                    screen
-                    and Prompt.ask(
-                        "Check Codex usage online now?", choices=["yes", "no"], default="no"
-                    )
-                    != "yes"
-                ):
+            elif choice in ("u", "poll"):
+                if not screen:
+                    report_usage(asyncio.run(probe()), prefs.warn_at)
                     continue
-                result_usage = asyncio.run(probe())
-                if screen:
-                    notice = codex_notice(result_usage, prefs.warn_at)
-                    screen.view(
-                        "Codex usage · one-time check",
-                        ("! " if notice.warning else "") + notice.text,
+                if choice == "u":
+                    console.print(
+                        "Check online and save percentages locally. Watch every 5 min on Home."
                     )
+                    mode_usage = Prompt.ask(
+                        "Codex usage",
+                        choices=["cancel", "stop"]
+                        if next_probe is not None
+                        else ["cancel", "once", "watch"],
+                        default="cancel",
+                    )
+                    if mode_usage == "cancel":
+                        continue
+                    if mode_usage == "stop":
+                        next_probe = None
+                        continue
                 else:
-                    report_usage(result_usage, prefs.warn_at)
+                    mode_usage = "watch"
+                next_probe = None
+                if not state.ignored():
+                    raise ValueError("Exclude .continuum/ from Git before saving quota readings.")
+                result_usage = asyncio.run(probe())
+                state.save_quota("codex", Quota.codex(result_usage))
+                notice = codex_notice(result_usage, prefs.warn_at)
+                if mode_usage == "watch" and result_usage != Usage() and not result_usage.blocked:
+                    next_probe = time.monotonic() + 300
+                if choice == "u" or next_probe is None:
+                    title = "Codex usage"
+                    if mode_usage == "watch":
+                        title += " · watch on" if next_probe is not None else " · watch stopped"
+                    screen.view(title, ("! " if notice.warning else "") + notice.text)
             elif choice == "9":
                 provider = Prompt.ask("Target", choices=["codex", "claude"])
                 transfer_warning(provider)
@@ -758,6 +923,9 @@ def handoff(
 def hooks(
     provider: str,
     install: Annotated[bool, typer.Option("--install")] = False,
+    dashboard: Annotated[
+        bool, typer.Option("--dashboard", help="Share Claude status percentages with this project.")
+    ] = False,
     status_line: Annotated[bool, typer.Option("--status-line")] = False,
     session_end: Annotated[
         bool, typer.Option("--session-end", help="Include SessionEnd for after-session watches.")
@@ -772,6 +940,8 @@ def hooks(
     validate_provider(provider)
     if failures and provider != "claude":
         raise typer.BadParameter("Use --failures with claude only.")
+    if dashboard and (provider != "claude" or not status_line):
+        raise typer.BadParameter("Use --dashboard with claude --status-line.")
     events = hook_events(provider, failures, session_end)
     if check:
         if install or status_line or warn_at is not None:
@@ -800,6 +970,7 @@ def hooks(
             hook_settings(
                 provider,
                 status_line=status_line,
+                dashboard=dashboard,
                 threshold=warn_at,
                 failures=failures,
                 session_end=session_end,
@@ -820,6 +991,7 @@ def hooks(
             state.root,
             provider,
             status_line=status_line,
+            dashboard=dashboard,
             threshold=warn_at,
             failures=failures,
             session_end=session_end,
@@ -846,7 +1018,7 @@ def hook(provider: str) -> None:
             raise ValueError("Initialize private project state first")
         state.initialize()
         group = foreground_agent_group(provider) if event.kind == "session_end" else None
-        state.record(event, exit_group=group)
+        state.record(event, exit_group=group, helpers=exit_helpers(group) if group else None)
     except BlockingIOError:
         typer.echo(
             "Continuum journal is busy. This hook was not recorded. Inspect before switching.",

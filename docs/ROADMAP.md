@@ -24,6 +24,8 @@ Obtain explicit consent before any further live prompt.
 
 - [x] Rich full-screen dashboard, keyboard navigation, scrollable review and verified local export.
 
+- [x] Simplify the dashboard to five actions with contextual review, Tab switching and shortcut help.
+
 ## M2 — first real adapter
 - [x] Implement the internal single-turn adapter contract, fixtures and fake runner. Interactive capabilities remain open below.
 - [ ] Codex structured session with permissions, model selection, streaming and verified resume.
@@ -59,8 +61,14 @@ Obtain explicit consent before any further live prompt.
 - [x] Check revision, event watermark, staged changes and dirty file metadata before transfer.
 
 ## M4 — switch and quota
+- [x] Add project hook setup and a shared quota display with opt-in Codex polling and Claude status line snapshots.
 - [x] Add an opt-in foreground process group check before local preparation. Test surviving group members and rollback.
-- [ ] Verify --after-exit against both native foreground clients on macOS. Detached work remains outside this check.
+- [x] Verify Codex foreground group capture and post-exit preparation after restarting the monitor outside the sandbox on macOS.
+- [x] Verify uninterrupted --after-exit from Claude to a local Codex revision on macOS.
+- [x] Verify uninterrupted --after-exit from Codex to a local Claude revision on macOS.
+- [x] Test surviving helpers in separate groups with simulated foreground clients on macOS and Linux. Wait for observed descendants before local preparation.
+- [x] Combine Codex limit and process exit checks in the dashboard and detect conflicting journal activity between probes.
+- [ ] Repeat native --after-exit trials with helper snapshots. Reparented and later workers remain outside the guarantee.
 - [x] Add an optional local handoff after a matching SessionEnd. Simulate both directions with the installed wheel.
 - [x] Verify Codex SessionEnd delivery and observed process exit separately on macOS with --no-daemon and normal exit.
 - [x] Verify Claude SessionEnd delivery and process exit separately on macOS after normal exit.
@@ -104,7 +112,7 @@ Obtain explicit consent before any further live prompt.
 - [x] Write concise English GitHub README with setup and manual transfer guide.
 
 ## P1 after usable M5
-User-requested preventive warnings implemented for Codex probes and optional Claude status line. Remaining work includes unified live quota UI, model routing strategies, search history, richer configuration/profile, Homebrew.
+User-requested preventive warnings implemented for Codex probes and optional Claude status line. Remaining work includes live dashboard verification, model routing strategies, search history, richer configuration/profile, Homebrew.
 
 ## P2
 Other providers, Windows, MCP, plugins. Not part of MVP.

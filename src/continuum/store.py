@@ -13,7 +13,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -22,6 +22,7 @@ from continuum.context import checkpoint, clean, render
 from continuum.projection import history_jsonl, save_history, save_markdown
 from continuum.routing import Report
 from continuum.supervisor import JoinedTurn, exclusive, group_exists
+from continuum.usage import Quota
 
 OMITTED_HANDOFF = "[Unmatched handoff omitted]"
 CAPTURE_LOCK_WAIT = 2.0
@@ -68,6 +69,11 @@ class ProjectStatus:
     failure: str | None = None
     revision: tuple[str, int] | None = None
     failure_provider: str | None = None
+    quotas: dict[str, Quota] = field(default_factory=dict)
+
+    def quota(self, provider: str, threshold: int) -> str:
+        reading = self.quotas.get(provider)
+        return reading.summary(provider, threshold) if reading else "unknown"
 
     @property
     def failure_label(self) -> str:
@@ -289,6 +295,41 @@ class Store:
     def latest_revision(self) -> str:
         return self.status().last_prepared
 
+    def save_quota(self, provider: str, reading: Quota) -> None:
+        """Local display cache. Never advance the event watermark."""
+        if provider not in ("codex", "claude") or not reading.valid() or not self.ignored():
+            raise ValueError("Check quota values and exclude .continuum/ from Git.")
+        with self.writer() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS quota_cache (
+                provider TEXT PRIMARY KEY, observed INTEGER, first_used, second_used,
+                cap_used, blocked INTEGER)""")
+            db.execute(
+                "INSERT OR REPLACE INTO quota_cache VALUES(?,?,?,?,?,?)",
+                (
+                    provider,
+                    reading.observed,
+                    reading.first,
+                    reading.second,
+                    reading.cap,
+                    reading.blocked,
+                ),
+            )
+
+    @staticmethod
+    def read_quotas(db: sqlite3.Connection) -> dict[str, Quota]:
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='quota_cache'"
+        ).fetchone():
+            return {}
+        readings = {}
+        for provider, stamp, first, second, cap, blocked in db.execute(
+            "SELECT provider, observed, first_used, second_used, cap_used, blocked FROM quota_cache"
+        ):
+            reading = Quota(stamp, first, second, cap, bool(blocked))
+            if provider in ("codex", "claude") and blocked in (0, 1) and reading.valid():
+                readings[provider] = reading
+        return readings
+
     def status(self) -> ProjectStatus:
         """Read the entire panel at one journal watermark."""
         with self.connect(read_only=True) as db:
@@ -327,6 +368,7 @@ class Store:
                 failure[0] if failure else None,
                 (row[0], row[1]) if row else None,
                 failure[1] if failure else None,
+                self.read_quotas(db),
             )
 
     def capture(self, providers: tuple[str, ...]) -> list[Capture]:
@@ -479,7 +521,9 @@ class Store:
             text += "\n" + extra
         return text, revision
 
-    def record(self, event: Event, *, exit_group: int | None = None) -> None:
+    def record(
+        self, event: Event, *, exit_group: int | None = None, helpers: list[int] | None = None
+    ) -> None:
         with self.writer(wait=CAPTURE_LOCK_WAIT) as db:
             key = (event.provider, event.native, event.turn, event.kind)
             if event.kind == "session_end":
@@ -501,11 +545,11 @@ class Store:
                 if event.kind == "prompt"
                 else (clean(event.text), None)
             )
-            fields: dict[str, str | int] = dict(
-                provider=event.provider, model=event.model, text=text
-            )
+            fields: dict[str, object] = dict(provider=event.provider, model=event.model, text=text)
             if event.kind == "session_end" and exit_group is not None:
                 fields["exit_group"] = exit_group
+                if helpers is not None:
+                    fields["exit_helpers"] = helpers
             payload = json.dumps(fields, ensure_ascii=False)
             seq = db.execute(
                 "INSERT INTO events(timestamp,kind,payload) VALUES(?,?,?)",

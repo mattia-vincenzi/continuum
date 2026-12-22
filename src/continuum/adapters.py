@@ -103,6 +103,7 @@ def hook_settings(
     provider: str,
     *,
     status_line: bool = False,
+    dashboard: bool = False,
     threshold: int = 80,
     failures: bool = False,
     session_end: bool = False,
@@ -112,6 +113,8 @@ def hook_settings(
     settings: dict[str, object] = {"hooks": hooks}
     if session_end:
         settings["hooks"] = {**hooks, "SessionEnd": [{"hooks": [{**command, "timeout": 3}]}]}
+    if dashboard and not status_line:
+        raise ValueError("Dashboard reporting requires the Claude status line.")
     if status_line:
         if provider != "claude" or not 1 <= threshold <= 100:
             raise ValueError("Status line requires Claude and a threshold from 1 to 100.")
@@ -126,6 +129,7 @@ def hook_settings(
                     "claude-status",
                     "--warn-at",
                     str(threshold),
+                    *(["--dashboard"] if dashboard else []),
                 ]
             ),
         }
@@ -137,6 +141,7 @@ def install_hooks(
     provider: str,
     *,
     status_line: bool = False,
+    dashboard: bool = False,
     threshold: int = 80,
     failures: bool = False,
     session_end: bool = False,
@@ -145,6 +150,7 @@ def install_hooks(
     settings = hook_settings(
         provider,
         status_line=status_line,
+        dashboard=dashboard,
         threshold=threshold,
         failures=failures,
         session_end=session_end,
@@ -168,7 +174,12 @@ def install_hooks(
 
 
 def configured_hooks(
-    root: Path, provider: str, *, failures: bool = False, session_end: bool = False
+    root: Path,
+    provider: str,
+    *,
+    failures: bool = False,
+    session_end: bool = False,
+    dashboard_threshold: int | None = None,
 ) -> set[str]:
     """Recognize generated hook commands in the local project file."""
     command = hook_command(provider)
@@ -205,6 +216,12 @@ def configured_hooks(
         raise ValueError("Expected a hooks object in project hook settings.")
 
     configured = set()
+    if provider == "claude" and dashboard_threshold is not None:
+        expected = hook_settings(
+            "claude", status_line=True, dashboard=True, threshold=dashboard_threshold
+        )
+        if settings.get("statusLine") == json.loads(expected)["statusLine"]:
+            configured.add("statusLine")
     for event in hook_events(provider, failures, session_end):
         groups = hooks.get(event, [])
         if not isinstance(groups, list):

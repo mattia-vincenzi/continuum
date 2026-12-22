@@ -39,9 +39,16 @@ for PATH setup and existing project hooks.
 ## Open the dashboard
 
 Run `continuum` in a trusted project with `.continuum/` excluded from Git.
-Use the arrow keys and **Enter**, or press **s** to start, resume or switch.
+Press **Enter** to start or continue, **Tab** to switch agents, or **?**
+for shortcuts. **History** holds checkpoints and saved handoffs.
+**Settings** holds model preferences, usage checks and diagnostics.
 Review the prepared prompt, then press **m** for a local file or **b** for
 the macOS clipboard. Both require confirmation. Press **q** to go back or quit.
+
+Press **g** for **Connect agents**. Check your native logins, choose
+which project hooks to create and review trust in each native CLI.
+Press **u** for a one-time Codex check or an optional five-minute watch.
+Claude usage appears when its configured status line provides readings.
 
 The [terminal guide](docs/COMMANDS.md#terminal-dashboard) covers shortcuts,
 recovery and usage checks. Opening the dashboard works offline.
@@ -98,8 +105,8 @@ prompt in the native CLI. After one captured reply, Continuum prepares the
 other provider's prompt. You start that agent yourself.
 
 Choose **after-session** to wait for the same native session to end as
-well. **after-exit** additionally waits for the foreground process group
-to disappear. Both require the optional `--session-end` hook. Check for
+well. **after-exit** also waits for the foreground group and helpers
+observed at session end to exit. Both require the optional `--session-end` hook. Check for
 detached commands before starting the next agent.
 
 See the [overnight guide](docs/COMMANDS.md#one-time-local-auto-switch)

@@ -33,11 +33,11 @@ def test_focus_and_dimensions(state, width, height):
     state.set_task("[bold] " + "猫" * 200)
     state.set_model("claude", "test-model")
     status = state.status()
-    for i, key in enumerate(tui.ACTIONS):
+    for i, key in enumerate(tui.menu(status, "")):
         page = tui.dashboard(state.root, status, i, width, height, False).plain
         assert len(page.splitlines()) == height
         assert max(map(cell_len, page.splitlines())) <= width
-        assert f"› {key}" in page
+        assert f"› {tui.HOME[key]}" in page
         assert "[bold]" in page
         if width >= 79:
             assert "test-model" in page and "Exclude .continuum/" in page
@@ -115,10 +115,15 @@ def test_terminal_roundtrip(state):
         pytest.fail(f"{needle} missing in {data[-900:]!r}")
 
     try:
-        expect("r Refresh")
-        expect("› v", b"\x1b[C")
+        expect("? Help")
+        expect("Shortcuts", b"?")
+        expect("? Help", b"q")
+        expect("Model preference", b",")
+        expect("? Help", b"q")
+        expect("Activity history", b"h")
+        expect("› v", b"\x1b[B")
         expect("No handoff prepared", b"\r")
-        expect("r Refresh", b"q")
+        expect("? Help", b"q")
         expect("Task objective", b"s")
         expect("Target", b"Fix dates\n")
         expect("Model preference", b"codex\n")
@@ -126,7 +131,7 @@ def test_terminal_roundtrip(state):
         expect("Objective: Fix dates", b"yes\n")
         expect("Replace .continuum", b"m")
         expect("Export complete", b"yes\n")
-        expect("r Refresh", b"q")
+        expect("? Help", b"q")
         body = state.verify_revision("codex", 1)
         assert (state.directory / "HANDOFF.md").read_text() == body
         logical = state.snapshot()["session_id"]
@@ -134,22 +139,21 @@ def test_terminal_roundtrip(state):
         (state.root / "partial.txt").write_text("first edit")
         state.record(Event("codex", "sim", "one", "failure", "fixture", "permission denied"))
         expect("Codex  permission denied", b"r")
-        expect("Codex · permission denied", b"8")
+        expect("Codex · permission denied", b"\r")
         expect("All agents stopped", b"q")
         expect("Verified progress", b"yes\n")
-        expect("r Refresh", b"First edit verified\n")
+        expect("? Help", b"First edit verified\n")
         expect("Local activity changed", b"v")
-        expect("r Refresh", b"q")
-        expect("Target", b"s")
-        expect("Model preference", b"claude\n")
-        expect("Include recent", b"second-model\n")
+        expect("? Help", b"q")
+        state.set_model("claude", "second-model")
+        expect("Include recent", b"\t")
         expect("consume credits", b"no\n")
         expect("First edit verified", b"yes\n")
-        expect("r Refresh", b"q")
+        expect("? Help", b"q")
         termios.tcsetwinsize(slave, (15, 40))
-        expect("of 15")
+        expect("Switch agent")
         expect("Activity history", b"5")
-        expect("r Refresh", b"q")
+        expect("? Help", b"q")
         os.write(master, b"q")
         assert proc.wait(timeout=5) == 0
         after = termios.tcgetattr(slave)
@@ -183,10 +187,13 @@ def test_dashboard_hierarchy_and_keyboard_focus(state):
     status = state.status()
     status.data["task_status"] = "uncertain"
     status.data["model_codex"] = "long" * 25
-    page = tui.dashboard(state.root, status, 13, 40, 15, False).plain
+    page = tui.dashboard(state.root, status, 4, 40, 15, False).plain
     assert "UNCERTAIN" in page and "! 8" in page and "Exclude .continuum/" in page
-    assert "Preferred" in page and "15 of 15" in page and "› u" in page
-    assert "Resume or switch" in tui.dashboard(state.root, status, 0, 80, 24, True).plain
+    assert "Preferred" in page and "› Settings" in page
+    assert "Review interruption" in tui.dashboard(state.root, status, 0, 80, 24, True).plain
+    assert tui.primary_action(status) == "8"
+    assert set("".join(tui.PAGES.values())) == set(tui.ACTIONS) - {"a"}
+    assert not any(label in page for label in ("Doctor", "Model preference", "Check capture"))
 
 
 def test_branch_before_first_commit_and_detached(state):
@@ -228,3 +235,26 @@ def test_export_warning_visible_without_color(state, monkeypatch, width):
     assert len(lines) == 10 and max(map(cell_len, lines)) <= width
     assert "Sending may consume credits" in lines[1]
     assert "m File" in lines[-1] and "q Back" in lines[-1]
+
+
+@pytest.mark.parametrize("source", ["codex", "claude"])
+@pytest.mark.parametrize("action", ["w", "x"])
+def test_quick_actions_use_saved_preferences(state, monkeypatch, source, action):
+    from continuum.config import Settings
+
+    state.set_task("Fix dates")
+    state.set_provider(source)
+    state.set_model("codex", "first")
+    state.set_model("claude", "second")
+    target = source if action == "w" else ("claude" if source == "codex" else "codex")
+    screen = Mock()
+    screen.choose.side_effect = [action, action, "q"]
+    screen.view.return_value = "back"
+    prompts = Mock(side_effect=["no", "no", "no", "yes"])
+    monkeypatch.setattr(cli.Prompt, "ask", prompts)
+    cli.manage(state, Settings(), screen)
+    assert all(call.kwargs["default"] == "no" for call in prompts.call_args_list)
+    assert state.snapshot()["preferred_provider"] == target
+    body = state.verify_revision(target, 1)
+    assert state.snapshot()["model_" + target] in body
+    assert screen.view.call_args.args[1] == body

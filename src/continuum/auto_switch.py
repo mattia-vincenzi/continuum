@@ -14,7 +14,7 @@ from continuum.codex_probe import probe
 from continuum.config import Settings
 from continuum.context import checkpoint
 from continuum.store import Store
-from continuum.supervisor import exclusive, group_departed
+from continuum.supervisor import MAX_DESCENDANTS, exclusive, group_departed
 from continuum.usage import codex_notice
 
 
@@ -23,11 +23,20 @@ class Progress:
     paired: bool = False
     ended: bool = False
     group: int | None = None
+    helpers: list[int] | None = None
+    prompt_seen: bool = False
 
     def departed(self) -> bool:
         if type(self.group) is not int:
             raise ValueError("No foreground agent group recorded. Inspect processes manually.")
-        return group_departed(self.group)
+        if (
+            not isinstance(self.helpers, list)
+            or not 1 <= len(self.helpers) <= MAX_DESCENDANTS * 2
+            or any(type(pid) is not int or not 1 < pid < 2**31 for pid in self.helpers)
+            or self.group in self.helpers
+        ):
+            raise ValueError("Incomplete process group evidence. Inspect processes manually.")
+        return group_departed(self.group) and all(group_departed(pid) for pid in self.helpers)
 
 
 @dataclass(frozen=True)
@@ -94,7 +103,7 @@ class Watch:
         if (first[0], first[1], first[4]) != ("prompt", self.source, self.revision):
             raise ValueError("Expected the prepared prompt. Inspect capture and prepare again.")
         if len(rows) == 1:
-            return Progress()
+            return Progress(prompt_seen=True)
         if (
             len(rows) > 3
             or rows[1][0] != "assistant"
@@ -106,8 +115,15 @@ class Watch:
         if len(rows) == 3 and rows[2][:4] != ("session_end", self.source, first[2], ""):
             raise ValueError("Unexpected activity after the reply. Inspect capture.")
         if len(rows) == 3:
-            return Progress(True, True, json.loads(rows[2][5]).get("exit_group"))
-        return Progress(True)
+            evidence = json.loads(rows[2][5])
+            return Progress(
+                True,
+                True,
+                evidence.get("exit_group"),
+                evidence.get("exit_helpers"),
+                prompt_seen=True,
+            )
+        return Progress(True, prompt_seen=True)
 
     def observe(self, state: Store) -> Progress:
         with state.connect(read_only=True) as db:
@@ -179,10 +195,19 @@ def monitor(
     typer.echo(f"Watching {watch.source} revision {watch.revision} → {watch.target} · {mode}")
     typer.echo(f"Local preparation only for up to {hours}h. Ctrl+C cancels. No agent will start.")
     waiting_group = False
+    last_wait = ""
     expected_git = None
     while remaining() > 0:
         progress = watch.observe(state)
         if not progress.paired:
+            wait = (
+                "Prompt recorded. Waiting for the matching reply."
+                if progress.prompt_seen
+                else "Waiting for the prepared prompt. Check capture before sending."
+            )
+            if wait != last_wait:
+                typer.echo(wait)
+                last_wait = wait
             time.sleep(max(0, min(2, remaining())))
             continue
         if after_session and not progress.ended:
@@ -204,15 +229,26 @@ def monitor(
             break
         if after_exit and not progress.departed():
             if not waiting_group:
-                typer.echo("Session ended. Waiting for the native process group to exit.")
+                typer.echo("Waiting for the native process group and observed helpers to exit.")
                 waiting_group = True
             time.sleep(max(0, min(2, remaining())))
             continue
         if on_limit:
+            if remaining() <= 0:
+                break
             usage = asyncio.run(probe())
             typer.echo(codex_notice(usage, prefs.warn_at).text)
             if usage.included is True and not usage.blocked:
-                time.sleep(max(0, min(300, remaining())))
+                typer.echo("Included use available. Next quota check in up to 5 minutes.")
+                # Observe local changes without increasing online probe frequency.
+                for _ in range(150):
+                    if remaining() <= 0:
+                        break
+                    time.sleep(max(0, min(2, remaining())))
+                    if remaining() <= 0:
+                        break
+                    if not watch.observe(state).paired:
+                        raise ValueError("Turn changed. Inspect capture before switching.")
                 continue
             if usage.included is not False or usage.limit_reason is None:
                 raise ValueError("No verified Codex limit signal. Check native usage.")

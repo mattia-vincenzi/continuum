@@ -69,18 +69,24 @@ switch and automated fallback are pending.
 ## Terminal dashboard
 
 Run `continuum` without arguments in a UTF-8 terminal. The Rich dashboard
-uses the alternate screen and returns to your shell on exit. Use arrows
-or Tab to move, Enter to select, or a shortcut directly. Forms use normal
-line input. Ctrl+C exits. A basic menu remains available on dumb terminals.
-Use explicit subcommands for scripts.
+uses the alternate screen and returns to your shell on exit. Use ↑/↓ to
+move and Enter to select. Press **?** for shortcuts. Use **q** to go
+back or quit. Forms use normal line input. Ctrl+C exits. A basic menu
+remains available on dumb terminals. Use explicit subcommands for scripts.
 
-The first action reads **Start a task** in a new project and **Resume or
-switch** once an objective exists. In a short window, the range beside
-Actions shows the visible menu rows. Continue with the arrow keys to reach
-the remaining actions. Press **i** for details omitted from the summary.
+The first row starts a task or continues with your saved provider and
+model preference. After an interruption it opens checkpoint review.
+After a local auto-switch it reopens the verified prompt. Use **s** to
+prepare a fresh revision if the previous one is stale. In short windows
+use ↑/↓ to reach rows outside the visible range.
 
 | Key | Action |
 | --- | --- |
+| Enter / w | Select the highlighted row / run the first action. |
+| Tab / x | Prepare for the other provider using its saved model preference. |
+| h | History, handoffs, checkpoints, next step and new task. |
+| , | Settings, capture, usage, diagnostics and the full session form. |
+| ? | Show all shortcuts. |
 | s | Start, resume or switch. Choose a provider and model preference. Recent excerpts default to off. Confirm only after stopping the agents. |
 | a | Watch one prepared turn for up to eight hours. Choose an offline handoff or an online Codex limit check. Ctrl+C cancels the watch. |
 | v | Reopen the latest saved handoff if still current. |
@@ -88,12 +94,12 @@ the remaining actions. Press **i** for details omitted from the summary.
 | 8 / 7 | Record a checkpoint or review an interruption / edit the next step. |
 | 1 / 2 / 3 | Set a task, preferred provider or model preference. Replacing a task clears its checkpoint and starts a new history boundary. |
 | c / 5 / i | Inspect local capture, activity or full project status. |
-| 6 / u | Offline doctor / confirm a one-time online Codex usage check. |
+| g | Connect agents. Check native logins and configure missing project hooks. |
+| 6 / u | Offline doctor / opt into Codex usage checks or stop the watch. |
 | r / q | Refresh from disk / quit. |
 
 The dashboard shows a local snapshot. Model preferences can differ from
-the last observed model. Switch models in the native UI. No automatic quota
-polling runs. A one-time reading stays in its own view.
+the last observed model. Switch models in the native UI. Opening the dashboard never starts an online check.
 
 In a reader use arrows, Space or Page Up/Down to scroll and **q** to return.
 When reviewing a saved handoff, **m** writes `.continuum/HANDOFF.md` and
@@ -102,6 +108,43 @@ the revision, journal and Git state after confirmation. If the check fails,
 inspect changes and prepare again. Review sensitive content before copying.
 Only paste into a fresh native session in the same project after checking
 credits. No agent starts from the dashboard.
+
+### Connect agents and display quotas
+
+In a trusted project, exclude `.continuum/`, `.codex/hooks.json` and
+`.claude/settings.local.json` from Git. Press **g** or open **Settings →
+Connect agents**. Login comes from each CLI. If login is unknown, check
+the native account before using it. A configured file does not establish
+trust, event delivery or subscription coverage.
+
+Choose **codex**, **claude** or **both** to create missing files. The
+default is **cancel**. Each agent records prompts, final answers and
+session ends. Claude also reports failure labels and local status line
+percentages. Restart the CLIs, review native trust and press **c** after
+a turn to verify capture. Existing files are preserved. Compare them
+with these previews from the same installation before merging manually.
+
+```bash
+continuum hooks codex --session-end
+continuum hooks claude --session-end --failures --status-line --dashboard
+```
+
+- **Codex** — Press **u**, then **once** or **watch**. Both request
+  account metadata online and cache percentages in the project. Watch
+  repeats after five minutes while Home is idle. Press **u → stop** to
+  stop it. A blocked or completely unknown reading stops the watch.
+  Closing the dashboard ends it. For a separate terminal, use
+  `continuum usage --watch --dashboard`. Plain `usage` does not save readings.
+- **Claude** — The native status line supplies 5h and 7d usage when
+  available. Older status lines without `--dashboard` only display it in
+  Claude. Keep custom status lines unless you intend to change them.
+- **Reading the rows** — Percentages are used amounts. P and S abbreviate
+  primary and secondary in narrow terminals. The optional cap is also
+  percent used. **!** flags a threshold or block. Home reloads local data
+  after five idle seconds. Press **r** to refresh locally or **i** for
+  full rows. After ten minutes old percentages are hidden as stale.
+  These account snapshots cannot establish the remaining free credit,
+  identify a signed-in account or authorize a switch.
 
 ## One-time local auto-switch
 
@@ -133,8 +176,9 @@ from Git and check the hooks with `continuum hooks codex --check` and
 | --- | --- | --- |
 | `after-turn` | Codex ↔ Claude | After a matching prompt and reply, with no online quota check |
 | `after-session` | Codex ↔ Claude | After the same pair and a matching SessionEnd notification |
-| `after-exit` | Codex ↔ Claude | After SessionEnd and disappearance of the observed foreground leader and group |
+| `after-exit` | Codex ↔ Claude | After SessionEnd and exit of the foreground group and observed helpers |
 | `codex-limit-online` | Codex → Claude | After the reply, if Codex also reports a qualifying account limit |
+| `codex-limit-after-exit-online` | Codex → Claude | Check the limit only after the exit checks above pass. Equivalent to `--after-exit --on-limit`. |
 
 For the CLI equivalent, use `continuum resume --share` for an existing
 task, review the printed prompt and run **one** of these commands before
@@ -187,17 +231,20 @@ absence of background work or permission to launch another agent.
 Use `continuum auto-switch --share --after-exit --no-history` or select
 **after-exit** in the dashboard. This includes the SessionEnd checks
 above. Run the native CLI in its own foreground terminal job. Use
-`codex --no-daemon` where supported. The SessionEnd hook inspects only
-its ancestor chain using process metadata. It records a local numeric
-group ID if it recognizes the provider as the foreground group leader.
-Missing evidence, including older captures, blocks this mode.
+`codex --no-daemon` where supported. The SessionEnd hook follows its parent chain to
+identify the foreground leader, then records reachable child process
+and group IDs in the private journal. The hook itself must appear in
+the snapshot. Missing evidence, including older captures without
+`exit_helpers`, blocks this mode. Check the processes manually if it stops.
 
-Continuum checks the leader and group with signal zero before any optional
+Continuum checks the recorded IDs with signal zero before any optional
 quota check and again before committing the revision. It never terminates
-the job. A surviving group member or a reused ID can delay the watch.
-A matching executable name is only a local observation. Detached children,
-shared daemons and other terminals can still write files. Inspect them
-before starting another agent. This mode cannot authorize native launch.
+the job. A surviving helper or a reused ID can delay the watch. An edit
+that changes the Git fingerprint while waiting blocks preparation.
+
+The snapshot can miss workers that already detached from the process
+tree or started later. Check for background jobs and shared daemons
+before opening the next agent. This mode cannot authorize native launch.
 
 ### Trigger and timeout rules
 
@@ -217,7 +264,10 @@ ignored files or every change between samples. Stop native processes
 before starting another agent, even if the terminal has closed.
 
 With `--on-limit`, polling begins **after** the reply and repeats every
-five minutes while included usage is allowed. Local preparation requires
+five minutes while included usage is allowed. Between probes the watch
+checks the local journal every two seconds and stops on conflicting
+activity. The watch reports whether it is waiting for the prepared
+prompt or a matching reply. Local preparation requires
 both an explicit denial of included use and a recognized Codex limit
 reason. These account-wide signals can reflect another project or a
 temporary rate limit. They cannot establish exhaustion for this specific

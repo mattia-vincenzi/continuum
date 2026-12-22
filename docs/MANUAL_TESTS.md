@@ -24,19 +24,38 @@ printf '%s\n' '.continuum/' >> .git/info/exclude
 "$CT"
 ```
 
-1. Move with arrows. Press **s**, enter `Review date parsing`, select Codex,
+1. Check the five home actions. Open **History** and **Settings** with
+   arrows and Enter. Return with **q** each time. Check **?** then **q**.
+   Press **s**, enter `Review date parsing`, select Codex,
    accept the default model and confirm. Check the credit warning.
 2. In the reader, press **m** and confirm. Check the success message,
    then **q**. On macOS, optionally reopen with **v** and try **b** only
    if replacing your clipboard is safe.
 3. Press **8** and record `Verified the example`. The old revision should
-   now be blocked under **v**. Return with **q**, press **s**, choose Claude,
+   now be blocked under **v**. Return with **q**, press **Tab**, verify Claude,
    decline history and confirm. Check the objective and checkpoint.
 4. Return with **q**. Resize to a narrow window. Check **i** and **5**,
    scroll with arrows or Space and return with **q**. Quit with **q**.
    Confirm that shell echo, cursor and line editing work. Reopen with
    `NO_COLOR=1 "$CT"` and check that the preferred provider is Claude.
 5. Exit and close this test terminal. Use a fresh project for native trials.
+
+## Connect agents and quota display
+
+1. In a disposable trusted Git project exclude `.continuum/`,
+   `.codex/hooks.json` and `.claude/settings.local.json`. Open the
+   dashboard and press **g**. Compare logins with native account status.
+   Cancel and confirm no settings appeared.
+2. Repeat and select **both**. Reopen **g** and verify both project files
+   are recognized. Review native trust separately. Verify a second setup
+   attempt leaves the files unchanged.
+3. If online metadata checks are permitted, press **u → watch**. Compare
+   percentages with the reading, return Home and check the watch label.
+   Stop with **u → stop**. A fully unknown or blocked reading stops it too.
+4. Open Claude Code in that project. If its status line supplies percentages,
+   compare them with Home after five idle seconds. No prompt is required.
+   Exit Claude, wait ten minutes without updates and check stale values
+   disappear. Confirm **v** still verifies an otherwise unchanged handoff.
 
 ## Optional local auto-switch check
 
@@ -269,10 +288,10 @@ label when applicable. No replay should occur. No further submission needed.
    project and review native trust, permissions and billing.
 3. Only with approval for a live turn, submit the exact revision once.
    After the reply, check that the watch is still waiting. Exit normally.
-4. Check `"$CT" history --limit 4` for `session_end` with an exit group
-   and then `local_exit_switch`. Check Git and confirm the same logical
+4. Check `"$CT" history --limit 4` for `session_end` with both
+   `exit_group` and `exit_helpers`, then `local_exit_switch`. Check Git and confirm the same logical
    session, a single new local revision and no new agent. Repeat in the
-   reverse direction. Missing group evidence must leave the revision
+   reverse direction. Missing process evidence must leave the revision
    unchanged. Record the block and inspect processes manually.
 
 ## Record each result

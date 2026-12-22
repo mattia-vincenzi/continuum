@@ -34,15 +34,17 @@ the task. Hide empty history fields. Use the terminal foreground for model
 names and a small green or terracotta mark beside each provider. Always
 spell out the preferred provider with a visible Preferred label.
 
-Use indigo on the infinity mark and focus pointer. Reverse only the selected
-shortcut. Use a single quiet divider above the actions and reserve the last
+Use indigo on the infinity mark and focus pointer. Use bold for the selected
+row. Use a single quiet divider above the actions and reserve the last
 line for keyboard hints. Center the content at a maximum of 104 cells.
 In short windows, show the range of visible menu rows. Reserve a separate
 warning line for credit use in the export reader.
 
-The Rich dashboard opens on the manual session action (s). It uses one
-column below 80 cells and two at wider sizes. Keep the selected action
-visible on short screens. Long summaries use an ellipsis with full text
+Keep five rows in one column at every width. Lead with the next safe
+action (start, continue, review interruption or review auto-switch).
+Follow with Switch agent, Auto-switch, History and Settings. Show advanced
+shortcuts inside the two submenus and in Help (?). Tab switches agents.
+Keep the selected action visible on short screens. Long summaries use an ellipsis with full text
 in the status reader (i). The model rows describe preferences. The last
 observed model is separate. Use the saved revision reader (v) for verified
 export. See [keyboard controls](COMMANDS.md#terminal-dashboard).
@@ -50,3 +52,8 @@ export. See [keyboard controls](COMMANDS.md#terminal-dashboard).
 When active, compact header: project • active provider • confirmed model • task. During a real handoff, show only verified phases: saving checkpoint, stopping provider, preparing handoff, starting next agent, ready. Distinguish configuration from confirmed running status. Quota percent/reset only from trusted observation; show freshness and unknown.
 
 Management menu only owns terminal while agent is idle; avoid conflicting with native TUI. Explicit CLI commands are noninteractive and suitable for scripts; later support JSON output. Avoid decorative tables, progress bars that imply false certainty and excessive output. Wrap plain text; treat provider messages as literal content (escape Rich markup).
+
+Keep Connect agents first in Settings. Under each model show a timestamped
+usage snapshot or an actionable unknown state. Use ! and warning color
+together. Show active Codex monitoring explicitly. Keep Home offline
+until the user chooses an online check.

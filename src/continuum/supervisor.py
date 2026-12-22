@@ -32,6 +32,24 @@ def exclusive(root: Path) -> Iterator[None]:
         os.close(fd)
 
 
+def _mac_executable(pid: int, image: str) -> Path:
+    if Path(image).is_absolute():
+        return Path(image)
+    # Claude can set its process title to just "claude". Resolve the kernel path.
+    import ctypes
+
+    path = ctypes.create_string_buffer(4096)
+    try:
+        lookup = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidpath
+    except AttributeError as exc:
+        raise ValueError("Process path unavailable.") from exc
+    lookup.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    lookup.restype = ctypes.c_int
+    if lookup(pid, path, len(path)) <= 0 or not path.value.startswith(b"/"):
+        raise ValueError("Process path unavailable.")
+    return Path(os.fsdecode(path.value))
+
+
 def foreground_agent_group(provider: str) -> int | None:
     """Best-effort SessionEnd evidence from the hook's own ancestors only."""
     pid = os.getppid()
@@ -51,7 +69,11 @@ def foreground_agent_group(provider: str) -> int | None:
             parent, group, foreground, uid, image = row.strip().split(None, 4)
             if int(uid) != os.getuid():
                 return None
-            path = Path(image) if sys.platform == "darwin" else Path(f"/proc/{pid}/exe").readlink()
+            path = (
+                _mac_executable(pid, image)
+                if sys.platform == "darwin"
+                else Path(f"/proc/{pid}/exe").readlink()
+            )
             # The native Claude installer symlinks claude to a versioned binary.
             if path.name == provider or (
                 provider == "claude"
@@ -67,6 +89,58 @@ def foreground_agent_group(provider: str) -> int | None:
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
     return None
+
+
+MAX_DESCENDANTS = 128
+
+
+def _children(pid: int) -> list[int]:
+    """Look up only children of this process, without command or environment data."""
+    if sys.platform == "darwin":
+        import ctypes
+
+        children = (ctypes.c_int * (MAX_DESCENDANTS + 1))()
+        lookup = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_listchildpids
+        lookup.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+        lookup.restype = ctypes.c_int
+        ctypes.set_errno(0)
+        count = lookup(pid, children, ctypes.sizeof(children))
+        if count < 0 or count >= len(children) or (not count and ctypes.get_errno()):
+            raise ValueError("Incomplete child process list.")
+        return children[:count]
+    if sys.platform == "linux":
+        # A child can belong to a worker thread instead of the main thread.
+        result: list[int] = []
+        for task in Path(f"/proc/{pid}/task").iterdir():
+            result.extend(map(int, (task / "children").read_text().split()))
+            if len(result) > MAX_DESCENDANTS:
+                raise ValueError("Too many child processes.")
+        return result
+    raise ValueError("Unsupported process lookup.")
+
+
+def exit_helpers(leader: int) -> list[int] | None:
+    """Snapshot reachable PIDs and groups during SessionEnd, including this hook."""
+    deadline = time.monotonic() + 0.4
+    seen = {leader}
+    groups = set()
+    pending = [leader]
+    try:
+        while pending:
+            parent = pending.pop()
+            for child in _children(parent):
+                if child <= 1 or child in seen or len(seen) > MAX_DESCENDANTS:
+                    return None
+                seen.add(child)
+                groups.add(os.getpgid(child))
+                pending.append(child)
+            if time.monotonic() >= deadline:
+                return None
+        if os.getpid() not in seen or os.getpgid(leader) != leader:
+            return None
+    except (AttributeError, OSError, ValueError, OverflowError):
+        return None
+    return sorted((seen | groups) - {leader})
 
 
 def group_departed(group: int) -> bool:
